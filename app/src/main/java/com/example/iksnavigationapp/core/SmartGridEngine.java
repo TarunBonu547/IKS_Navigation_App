@@ -4,11 +4,17 @@ import java.util.PriorityQueue;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * This class provides a smart grid navigation engine to find the best path based on celestial directions.
+ */
 public class SmartGridEngine {
 
     private static class Node {
         int row, col, cost;
 
+        /**
+         * Constructs a Node with the given row, column, and cost.
+         */
         Node(int row, int col, int cost) {
             this.row = row;
             this.col = col;
@@ -27,6 +33,9 @@ public class SmartGridEngine {
     private int rows = originalGrid.length;
     private int cols = originalGrid[0].length;
 
+    /**
+     * Navigates the grid based on the given celestial direction.
+     */
     public String navigate(String celestialDirection) {
 
         int[][] dist = new int[rows][cols];
@@ -55,7 +64,6 @@ public class SmartGridEngine {
             int row = current.row;
             int col = current.col;
 
-            // 🔥 Skip outdated nodes
             if (current.cost > dist[row][col])
                 continue;
 
@@ -91,6 +99,9 @@ public class SmartGridEngine {
                 destR, destC, startR, startC);
     }
 
+    /**
+     * Returns the directional moves with their costs based on the given direction.
+     */
     private int[][] getDirectionalMovesWithCost(String dir) {
 
         switch (dir) {
@@ -131,6 +142,9 @@ public class SmartGridEngine {
         return new int[0][0];
     }
 
+    /**
+     * Checks if a given cell is valid (within the grid and not an obstacle).
+     */
     private boolean isValid(int row, int col) {
 
         return row >= 0 &&
@@ -140,6 +154,9 @@ public class SmartGridEngine {
                 originalGrid[row][col] != '#';
     }
 
+    /**
+     * Reconstructs the path from the destination to the source.
+     */
     private String reconstruct(int[][] parentRow,
                                int[][] parentCol,
                                int destRow,
@@ -165,7 +182,6 @@ public class SmartGridEngine {
 
         pathList.add(0, new int[]{startRow, startCol});
 
-        // 🔥 Create fresh grid copy
         char[][] gridCopy = new char[rows][cols];
         for (int i = 0; i < rows; i++)
             System.arraycopy(originalGrid[i], 0, gridCopy[i], 0, cols);
@@ -183,6 +199,9 @@ public class SmartGridEngine {
                 + generateInstructions(pathList);
     }
 
+    /**
+     * Generates navigation instructions based on the path.
+     */
     private String generateInstructions(List<int[]> pathList) {
 
         StringBuilder instructions = new StringBuilder();
@@ -207,6 +226,9 @@ public class SmartGridEngine {
         return instructions.toString();
     }
 
+    /**
+     * Formats the grid for display.
+     */
     private String getFormattedGrid(char[][] gridToPrint) {
 
         StringBuilder builder = new StringBuilder();

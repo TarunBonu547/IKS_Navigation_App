@@ -11,29 +11,38 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import java.util.ArrayList;
 
+/**
+ * The main activity for the IKS Navigation App, handling user interaction and displaying the map.
+ */
 public class MainActivity extends AppCompatActivity {
 
-    // ===== UI Components =====
     private Spinner startSpinner, endSpinner;
     private TextView outputText;
     private Button computeButton;
     private FrameLayout mapContainer;
 
-    // ===== Graph Data =====
     private final ArrayList<Landmark> landmarks = new ArrayList<>();
     private final ArrayList<ArrayList<Edge>> graph = new ArrayList<>();
 
-    // ===== Path Result Class =====
+    /**
+     * Represents the result of a pathfinding calculation, including the path and its total cost.
+     */
     static class PathResult {
         ArrayList<Integer> path;
         double totalCost;
 
+        /**
+         * Constructs a PathResult with the given path and total cost.
+         */
         PathResult(ArrayList<Integer> path, double totalCost) {
             this.path = path;
             this.totalCost = totalCost;
         }
     }
 
+    /**
+     * Initializes the activity, sets up the UI, graph, spinners, and listeners.
+     */
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -45,9 +54,9 @@ public class MainActivity extends AppCompatActivity {
         setupListeners();
     }
 
-    // ==============================
-    // UI Initialization
-    // ==============================
+    /**
+     * Initializes the UI components.
+     */
     private void initializeUI() {
         startSpinner = findViewById(R.id.startSpinner);
         endSpinner = findViewById(R.id.endSpinner);
@@ -56,9 +65,9 @@ public class MainActivity extends AppCompatActivity {
         mapContainer = findViewById(R.id.mapContainer);
     }
 
-    // ==============================
-    // Spinner Setup
-    // ==============================
+    /**
+     * Sets up the spinners with landmark data.
+     */
     private void setupSpinners() {
 
         ArrayList<String> landmarkNames = new ArrayList<>();
@@ -77,9 +86,9 @@ public class MainActivity extends AppCompatActivity {
         endSpinner.setAdapter(adapter);
     }
 
-    // ==============================
-    // Button Listener
-    // ==============================
+    /**
+     * Sets up the listener for the compute button.
+     */
     private void setupListeners() {
 
         computeButton.setOnClickListener(v -> {
@@ -99,9 +108,9 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    // ==============================
-    // Graph Initialization
-    // ==============================
+    /**
+     * Initializes the graph with landmark and edge data.
+     */
     private void initializeGraph() {
 
         landmarks.clear();
@@ -125,14 +134,17 @@ public class MainActivity extends AppCompatActivity {
         addEdge(1, 4, 2.5);
     }
 
+    /**
+     * Adds an edge to the graph.
+     */
     private void addEdge(int from, int to, double distance) {
         graph.get(from).add(new Edge(to, distance));
         graph.get(to).add(new Edge(from, distance));
     }
 
-    // ==============================
-    // Dijkstra Algorithm
-    // ==============================
+    /**
+     * Runs Dijkstra's algorithm to find the shortest path between two landmarks.
+     */
     private PathResult runDijkstra(int source, int destination) {
 
         int n = landmarks.size();
@@ -176,7 +188,6 @@ public class MainActivity extends AppCompatActivity {
             }
         }
 
-        // Build Path
         ArrayList<Integer> path = new ArrayList<>();
         int current = destination;
 
@@ -188,9 +199,9 @@ public class MainActivity extends AppCompatActivity {
         return new PathResult(path, dist[destination]);
     }
 
-    // ==============================
-    // Draw Path
-    // ==============================
+    /**
+     * Draws the calculated path on the map.
+     */
     private void drawPath(ArrayList<Integer> path) {
 
         IKSMapView mapView = new IKSMapView(
@@ -204,9 +215,9 @@ public class MainActivity extends AppCompatActivity {
         mapContainer.addView(mapView);
     }
 
-    // ==============================
-    // Display Path Info
-    // ==============================
+    /**
+     * Displays information about the calculated path, including the landmarks and total distance.
+     */
     private void displayPathInfo(PathResult result) {
 
         StringBuilder info = new StringBuilder();

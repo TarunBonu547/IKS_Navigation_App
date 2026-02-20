@@ -8,10 +8,12 @@ import android.view.View;
 
 import java.util.ArrayList;
 
-
+/**
+ * A custom view to display the IKS navigation map, including landmarks, roads, and the calculated path.
+ */
 public class IKSMapView extends View {
 
-    private float offsetX = -150;  // move map left
+    private float offsetX = -150;
     private float offsetY = 0;
 
     private ArrayList<Landmark> landmarks;
@@ -23,6 +25,9 @@ public class IKSMapView extends View {
     private Paint pathPaint;
     private Paint textPaint;
 
+    /**
+     * Constructs an IKSMapView with the given context, landmarks, graph, and path.
+     */
     public IKSMapView(Context context,
                       ArrayList<Landmark> landmarks,
                       ArrayList<ArrayList<Edge>> graph,
@@ -37,6 +42,9 @@ public class IKSMapView extends View {
         initializePaints();
     }
 
+    /**
+     * Initializes the paint objects used for drawing.
+     */
     private void initializePaints() {
 
         roadPaint = new Paint();
@@ -55,6 +63,9 @@ public class IKSMapView extends View {
         textPaint.setTextSize(35);
     }
 
+    /**
+     * Draws the map, including roads, the path, and landmarks.
+     */
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
@@ -64,6 +75,9 @@ public class IKSMapView extends View {
         drawLandmarks(canvas);
     }
 
+    /**
+     * Draws the roads on the map.
+     */
     private void drawRoads(Canvas canvas) {
 
         for (int i = 0; i < graph.size(); i++) {
@@ -81,6 +95,9 @@ public class IKSMapView extends View {
         }
     }
 
+    /**
+     * Draws the calculated path on the map.
+     */
     private void drawPath(Canvas canvas) {
 
         if (path == null || path.size() < 2) return;
@@ -97,6 +114,9 @@ public class IKSMapView extends View {
         }
     }
 
+    /**
+     * Draws the landmarks on the map.
+     */
     private void drawLandmarks(Canvas canvas) {
 
         for (Landmark lm : landmarks) {
