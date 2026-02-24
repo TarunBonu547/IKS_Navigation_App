@@ -12,7 +12,8 @@ import androidx.appcompat.app.AppCompatActivity;
 import java.util.ArrayList;
 
 /**
- * The main activity for the IKS Navigation App, handling user interaction and displaying the map.
+ * MainActivity handles the primary user interface and logic for the navigation app.
+ * It coordinates UI components, manages the graph data, and executes pathfinding.
  */
 public class MainActivity extends AppCompatActivity {
 
@@ -24,16 +25,16 @@ public class MainActivity extends AppCompatActivity {
     private final ArrayList<Landmark> landmarks = new ArrayList<>();
     private final ArrayList<ArrayList<Edge>> graph = new ArrayList<>();
 
+    private final ArrayList<String> blockedEdges = new ArrayList<>();
+
     /**
-     * Represents the result of a pathfinding calculation, including the path and its total cost.
+     * PathResult is a simple data structure to store the computed path and its total cost.
+     * It holds a list of landmark indices and a double representing the total distance.
      */
     static class PathResult {
         ArrayList<Integer> path;
         double totalCost;
 
-        /**
-         * Constructs a PathResult with the given path and total cost.
-         */
         PathResult(ArrayList<Integer> path, double totalCost) {
             this.path = path;
             this.totalCost = totalCost;
@@ -41,7 +42,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Initializes the activity, sets up the UI, graph, spinners, and listeners.
+     * onCreate initializes the activity, setting up the layout and calling helper methods for setup.
+     * It ensures the UI, graph, and interactive elements are ready when the activity starts.
      */
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -55,7 +57,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Initializes the UI components.
+     * initializeUI links the Java objects to their corresponding views in the XML layout.
+     * It finds and assigns spinners, text views, buttons, and the map container.
      */
     private void initializeUI() {
         startSpinner = findViewById(R.id.startSpinner);
@@ -66,7 +69,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Sets up the spinners with landmark data.
+     * setupSpinners populates the start and destination dropdown menus with landmark names.
+     * It uses an ArrayAdapter to link the landmark list to the UI spinner components.
      */
     private void setupSpinners() {
 
@@ -87,7 +91,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Sets up the listener for the compute button.
+     * setupListeners defines the behavior for interactive UI elements, like the compute button.
+     * It triggers path calculation and map updates when the user clicks the button.
      */
     private void setupListeners() {
 
@@ -109,18 +114,32 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Initializes the graph with landmark and edge data.
+     * isEdgeBlocked checks if a road between two specific landmarks is currently impassable.
+     * It verifies the connection against a list of blocked edges in both directions.
+     */
+    private boolean isEdgeBlocked(int u, int v) {
+
+        String edge1 = u + "-" + v;
+        String edge2 = v + "-" + u;
+
+        return blockedEdges.contains(edge1) || blockedEdges.contains(edge2);
+    }
+
+    /**
+     * initializeGraph sets up the initial map data, including landmark coordinates and roads.
+     * It defines the network structure and can also specify initially blocked paths.
      */
     private void initializeGraph() {
 
         landmarks.clear();
         graph.clear();
+        blockedEdges.clear();
 
-        landmarks.add(new Landmark("Cyber Towers", 500, 200));
-        landmarks.add(new Landmark("Shilparamam", 750, 300));
-        landmarks.add(new Landmark("Inorbit Mall", 250, 450));
-        landmarks.add(new Landmark("Mindspace", 900, 450));
-        landmarks.add(new Landmark("Durgam Cheruvu", 800, 700));
+        landmarks.add(new Landmark("Cyber Towers", 500, 200));      // 0
+        landmarks.add(new Landmark("Shilparamam", 750, 300));       // 1
+        landmarks.add(new Landmark("Inorbit Mall", 250, 450));      // 2
+        landmarks.add(new Landmark("Mindspace", 1000, 450));         // 3
+        landmarks.add(new Landmark("Durgam Cheruvu", 800, 700));    // 4
 
         for (int i = 0; i < landmarks.size(); i++) {
             graph.add(new ArrayList<>());
@@ -128,14 +147,17 @@ public class MainActivity extends AppCompatActivity {
 
         addEdge(0, 1, 1.2);
         addEdge(0, 2, 2.4);
-        addEdge(1, 3, 2.6);
+        addEdge(1, 3, 3.6);
         addEdge(2, 4, 3.1);
         addEdge(3, 4, 1.8);
         addEdge(1, 4, 2.5);
+
+        blockedEdges.add("0-1");
     }
 
     /**
-     * Adds an edge to the graph.
+     * addEdge creates a bidirectional road connection between two landmarks with a given distance.
+     * It adds an Edge object to the adjacency list of both landmark indices.
      */
     private void addEdge(int from, int to, double distance) {
         graph.get(from).add(new Edge(to, distance));
@@ -143,7 +165,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Runs Dijkstra's algorithm to find the shortest path between two landmarks.
+     * runDijkstra calculates the shortest available path between two landmarks using Dijkstra's algorithm.
+     * It considers road distances and avoids any roads that are currently marked as blocked.
      */
     private PathResult runDijkstra(int source, int destination) {
 
@@ -181,6 +204,8 @@ public class MainActivity extends AppCompatActivity {
                 int v = edge.to;
                 double weight = edge.distance;
 
+                if (isEdgeBlocked(u, v)) continue;
+
                 if (!visited[v] && dist[u] + weight < dist[v]) {
                     dist[v] = dist[u] + weight;
                     parent[v] = u;
@@ -191,6 +216,10 @@ public class MainActivity extends AppCompatActivity {
         ArrayList<Integer> path = new ArrayList<>();
         int current = destination;
 
+        if (dist[destination] == Double.MAX_VALUE) {
+            return new PathResult(new ArrayList<>(), 0);
+        }
+
         while (current != -1) {
             path.add(0, current);
             current = parent[current];
@@ -200,7 +229,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Draws the calculated path on the map.
+     * drawPath updates the map display by creating a new IKSMapView with the current path data.
+     * It replaces any existing map view in the container with the newly rendered one.
      */
     private void drawPath(ArrayList<Integer> path) {
 
@@ -208,7 +238,8 @@ public class MainActivity extends AppCompatActivity {
                 this,
                 landmarks,
                 graph,
-                path
+                path,
+                blockedEdges
         );
 
         mapContainer.removeAllViews();
@@ -216,9 +247,15 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Displays information about the calculated path, including the landmarks and total distance.
+     * displayPathInfo formats and displays the text results of the navigation, showing landmarks and distance.
+     * It provides feedback to the user if no path is available due to road blocks.
      */
     private void displayPathInfo(PathResult result) {
+
+        if (result.path.isEmpty()) {
+            outputText.setText("No Path Available (Road Blocked).");
+            return;
+        }
 
         StringBuilder info = new StringBuilder();
 

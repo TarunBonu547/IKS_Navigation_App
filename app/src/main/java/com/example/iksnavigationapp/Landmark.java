@@ -1,7 +1,8 @@
 package com.example.iksnavigationapp;
 
 /**
- * Represents a landmark on the map, with a name and x/y coordinates.
+ * Landmark represents a specific point of interest on the navigation map.
+ * It stores the name of the location and its relative X and Y coordinates for rendering.
  */
 public class Landmark {
     public String name;
@@ -9,7 +10,8 @@ public class Landmark {
     public float y;
 
     /**
-     * Constructs a Landmark with the given name and coordinates.
+     * Constructs a new Landmark with the specified name and map coordinates.
+     * This data is used by the IKSMapView to position the landmark on the screen.
      */
     public Landmark(String name, float x, float y) {
         this.name = name;
