@@ -1,27 +1,34 @@
-<LinearLayout
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    xmlns:android="http://schemas.android.com/apk/res/android">
+    android:orientation="vertical">
 
-    <!-- Spinners -->
-    <Spinner
-        android:id="@+id/startSpinner"
+    <!-- Top Controls -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="40dp"/>
+        android:orientation="horizontal"
+        android:padding="8dp">
 
-    <Spinner
-        android:id="@+id/endSpinner"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"/>
+        <Spinner
+            android:id="@+id/startSpinner"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="wrap_content"/>
 
-    <!-- Map Area -->
-    <FrameLayout
-        android:id="@+id/mapContainer"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"/>
+        <Spinner
+            android:id="@+id/endSpinner"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="wrap_content"/>
+
+        <Button
+            android:id="@+id/computeButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Compute"/>
+    </LinearLayout>
 
     <!-- Output Text -->
     <TextView
@@ -30,12 +37,16 @@
         android:layout_height="wrap_content"
         android:padding="8dp"/>
 
-    <!-- Button -->
-    <Button
-        android:id="@+id/computeButton"
+    <!-- OSM Map -->
+    <org.osmdroid.views.MapView
+        android:id="@+id/osmMap"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Find Path"
-        android:layout_marginBottom="40dp"/>
+        android:layout_height="250dp"/>
+
+    <!-- Custom IKS Map Container -->
+    <FrameLayout
+        android:id="@+id/mapContainer"
+        android:layout_width="match_parent"
+        android:layout_height="250dp"/>
 
 </LinearLayout>

@@ -11,6 +11,12 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import java.util.ArrayList;
 
+import org.osmdroid.config.Configuration;
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory;
+import org.osmdroid.util.GeoPoint;
+import org.osmdroid.views.MapView;
+import org.osmdroid.views.MapController;
+
 /**
  * MainActivity handles the primary user interface and logic for the navigation app.
  * It coordinates UI components, manages the graph data, and executes pathfinding.
@@ -21,6 +27,8 @@ public class MainActivity extends AppCompatActivity {
     private TextView outputText;
     private Button computeButton;
     private FrameLayout mapContainer;
+
+    private MapView osmMap;
 
     private final ArrayList<Landmark> landmarks = new ArrayList<>();
     private final ArrayList<ArrayList<Edge>> graph = new ArrayList<>();
@@ -49,6 +57,21 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        // Initialize OSM Configuration
+        Configuration.getInstance().setUserAgentValue(getPackageName());
+
+        // Initialize OSM Map
+        osmMap = findViewById(R.id.osmMap);
+        osmMap.setTileSource(TileSourceFactory.MAPNIK);
+        osmMap.setMultiTouchControls(true);
+
+        // Set Fixed Location (Hyderabad Example)
+        GeoPoint fixedLocation = new GeoPoint(17.3850, 78.4867);
+
+        MapController controller = (MapController) osmMap.getController();
+        controller.setZoom(15.0);
+        controller.setCenter(fixedLocation);
+
 
         initializeUI();
         initializeGraph();
@@ -270,5 +293,21 @@ public class MainActivity extends AppCompatActivity {
                 .append(String.format("%.2f km", result.totalCost));
 
         outputText.setText(info.toString());
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (osmMap != null) {
+            osmMap.onResume();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (osmMap != null) {
+            osmMap.onPause();
+        }
     }
 }
