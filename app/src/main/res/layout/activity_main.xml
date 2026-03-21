@@ -1,52 +1,130 @@
-<?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical">
+    android:fitsSystemWindows="true">
 
-    <!-- Top Controls -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:padding="8dp">
-
-        <Spinner
-            android:id="@+id/startSpinner"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_height="wrap_content"/>
-
-        <Spinner
-            android:id="@+id/endSpinner"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_height="wrap_content"/>
-
-        <Button
-            android:id="@+id/computeButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Compute"/>
-    </LinearLayout>
-
-    <!-- Output Text -->
-    <TextView
-        android:id="@+id/outputText"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:padding="8dp"/>
-
-    <!-- OSM Map -->
+    <!-- 🗺️ MAP -->
     <org.osmdroid.views.MapView
         android:id="@+id/osmMap"
         android:layout_width="match_parent"
-        android:layout_height="250dp"/>
+        android:layout_height="match_parent" />
 
-    <!-- Custom IKS Map Container -->
-    <FrameLayout
-        android:id="@+id/mapContainer"
+    <!-- 🔝 FLOATING SEARCH CARD -->
+    <LinearLayout
+        android:id="@+id/topCard"
         android:layout_width="match_parent"
-        android:layout_height="250dp"/>
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
 
-</LinearLayout>
+        android:layout_margin="12dp"
+        android:padding="12dp"
+
+        android:background="@drawable/card_bg"
+        android:elevation="8dp">
+
+        <!-- FROM -->
+        <Spinner
+            android:id="@+id/startSpinner"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/spinner_bg"
+            android:popupBackground="@drawable/spinner_dropdown_bg"
+            android:padding="10dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"/>
+
+        <!-- TO -->
+        <Spinner
+            android:id="@+id/endSpinner"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginBottom="10dp"
+            android:background="@drawable/spinner_bg"
+            android:popupBackground="@drawable/spinner_dropdown_bg"
+            android:padding="10dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"/>
+
+        <!-- BUTTON -->
+        <Button
+            android:id="@+id/computeButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Go"
+            android:textColor="#FFFFFF"
+            android:background="@drawable/button_bg"/>
+
+        <!-- RESULT -->
+        <TextView
+            android:id="@+id/outputText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:textColor="#000"
+            android:textSize="14sp"/>
+    </LinearLayout>
+
+    <!-- ✅ FLOATING BUTTON (MOVE HERE) -->
+    <ImageView
+        android:id="@+id/floatingBtn"
+        android:layout_width="70dp"
+        android:layout_height="70dp"
+
+        android:layout_gravity="end|bottom"
+        android:layout_margin="20dp"
+
+        android:background="@drawable/fab_bg"
+        android:src="@android:drawable/ic_menu_edit"
+
+        android:padding="18dp"
+        android:elevation="20dp"
+
+        android:visibility="gone"/>
+
+    <LinearLayout
+        android:id="@+id/bottomCard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+
+        android:layout_gravity="bottom"
+        android:layout_margin="12dp"
+        android:padding="16dp"
+
+        android:orientation="vertical"
+        android:background="@drawable/card_bg"
+        android:elevation="10dp"
+
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/routeTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Best Route"
+            android:textStyle="bold"
+            android:textSize="16sp"
+            android:textColor="#000"/>
+
+        <TextView
+            android:id="@+id/routeDistance"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Distance: -- km"
+            android:textSize="14sp"
+            android:textColor="#444"
+            android:layout_marginTop="4dp"/>
+
+        <TextView
+            android:id="@+id/routeETA"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="ETA: -- min"
+            android:textSize="14sp"
+            android:textColor="#444"
+            android:layout_marginTop="4dp"/>
+
+    </LinearLayout>
+
+</FrameLayout>
