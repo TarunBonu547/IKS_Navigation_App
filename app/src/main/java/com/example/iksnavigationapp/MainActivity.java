@@ -25,6 +25,10 @@ import org.osmdroid.views.MapController;
 import org.osmdroid.views.overlay.Marker;
 import org.osmdroid.views.overlay.Polyline;
 
+/**
+ * MainActivity is the primary entry point of the application.
+ * It manages the map display using osmdroid and handles user interactions for pathfinding.
+ */
 public class MainActivity extends AppCompatActivity {
 
 
@@ -49,6 +53,9 @@ public class MainActivity extends AppCompatActivity {
     private final ArrayList<String> blockedEdges = new ArrayList<>();
 
 
+    /**
+     * PathResult holds the calculated path as a list of landmark indices and the total travel cost.
+     */
     static class PathResult {
         ArrayList<Integer> path;
         double totalCost;
@@ -59,6 +66,9 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * Called when the activity is first created. Initializes configurations, UI elements, and data structures.
+     */
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -130,6 +140,9 @@ public class MainActivity extends AppCompatActivity {
         setupListeners();
     }
 
+    /**
+     * Links Java objects to their respective view components in the layout XML.
+     */
     private void initializeUI() {
         startSpinner = findViewById(R.id.startSpinner);
         endSpinner = findViewById(R.id.endSpinner);
@@ -137,6 +150,9 @@ public class MainActivity extends AppCompatActivity {
         computeButton = findViewById(R.id.computeButton);
     }
 
+    /**
+     * Loads pre-defined route coordinate data from a JSON asset file based on start and end points.
+     */
     public ArrayList<GeoPoint> loadRouteFromJSON(int start, int end) {
 
         ArrayList<GeoPoint> points = new ArrayList<>();
@@ -171,6 +187,9 @@ public class MainActivity extends AppCompatActivity {
         return points;
     }
 
+    /**
+     * Configures the Spinners used for selecting start and destination landmarks.
+     */
     private void setupSpinners() {
 
         ArrayList<String> landmarkNames = new ArrayList<>();
@@ -210,6 +229,9 @@ public class MainActivity extends AppCompatActivity {
         endSpinner.setSelection(1);
     }
 
+    /**
+     * Assigns click listeners to UI buttons to trigger pathfinding and route display logic.
+     */
     private void setupListeners() {
 
         computeButton.setOnClickListener(v -> {
@@ -281,6 +303,9 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    /**
+     * Checks if a direct path between two landmark indices is currently marked as blocked.
+     */
     private boolean isEdgeBlocked(int u, int v) {
 
         String edge1 = u + "-" + v;
@@ -289,6 +314,9 @@ public class MainActivity extends AppCompatActivity {
         return blockedEdges.contains(edge1) || blockedEdges.contains(edge2);
     }
 
+    /**
+     * Initializes the landmarks and road network graph for pathfinding.
+     */
     private void initializeGraph() {
 
         landmarks.clear();
@@ -310,11 +338,17 @@ public class MainActivity extends AppCompatActivity {
         blockedEdges.add("0-1");
     }
 
+    /**
+     * Adds a bidirectional weighted edge between two landmarks in the graph adjacency list.
+     */
     private void addEdge(int from, int to, double distance) {
         graph.get(from).add(new Edge(to, distance));
         graph.get(to).add(new Edge(from, distance));
     }
 
+    /**
+     * Executes Dijkstra's algorithm to find the shortest path between the source and destination landmarks.
+     */
     private PathResult runDijkstra(int source, int destination) {
 
         int n = landmarks.size();
@@ -375,6 +409,9 @@ public class MainActivity extends AppCompatActivity {
         return new PathResult(path, dist[destination]);
     }
 
+    /**
+     * Clears existing overlays and draws markers and a polyline connecting landmarks in the provided path.
+     */
     private void drawPath(ArrayList<Integer> path) {
 
         if (path.isEmpty()) return;
@@ -421,6 +458,9 @@ public class MainActivity extends AppCompatActivity {
         osmMap.invalidate();
     }
 
+    /**
+     * Formats and displays textual navigation results, such as the sequence of landmarks and total distance.
+     */
     private void displayPathInfo(PathResult result) {
 
         if (result.path.isEmpty()) {
@@ -443,6 +483,9 @@ public class MainActivity extends AppCompatActivity {
         outputText.setText(info.toString());
     }
 
+    /**
+     * Resumes the map view when the activity comes to the foreground.
+     */
     @Override
     protected void onResume() {
         super.onResume();
@@ -451,6 +494,9 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * Pauses the map view when the activity goes into the background to save resources.
+     */
     @Override
     protected void onPause() {
         super.onPause();
@@ -459,6 +505,9 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * Asynchronously fetches route data from an OSRM server for the given start and end points.
+     */
     private void fetchRoute(GeoPoint start, GeoPoint end) {
 
         new Thread(() -> {
@@ -493,6 +542,9 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
+    /**
+     * Parses a GeoJSON route response and updates the map UI with the polyline and markers on the main thread.
+     */
     private void parseAndDrawRoute(String json) {
 
         try {
@@ -560,6 +612,9 @@ public class MainActivity extends AppCompatActivity {
 
     }
 
+    /**
+     * Draws a list of route points on the map and zooms to fit the entire route bounding box.
+     */
     public void drawSavedRoute(List<GeoPoint> routePoints) {
 
         if (routePoints == null || routePoints.isEmpty()) return;
@@ -604,6 +659,9 @@ public class MainActivity extends AppCompatActivity {
         osmMap.invalidate();
     }
 
+    /**
+     * Returns a static list of points representing a default offline route for testing.
+     */
     public List<GeoPoint> getOfflineRoute() {
         List<GeoPoint> points = new ArrayList<>();
 

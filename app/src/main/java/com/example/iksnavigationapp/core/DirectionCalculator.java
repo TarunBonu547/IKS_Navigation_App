@@ -1,16 +1,15 @@
 package com.example.iksnavigationapp.core;
 
 /**
- * Calculates the celestial direction based on the navigation mode and Nakshatra.
+ * DirectionCalculator provides logic to map a given navigation mode and Nakshatra to a cardinal direction.
  */
 public class DirectionCalculator {
 
     /**
-     * Determines the cardinal direction based on the navigation mode and current Nakshatra.
-     *
-     * @param mode      The navigation mode ("Day Navigation" or other).
-     * @param nakshatra The current Nakshatra.
-     * @return The calculated cardinal direction (East, South, West, North, or North-East as a default).
+     * Maps the provided navigation mode and Nakshatra string to one of the four cardinal directions (East, South, West, North).
+     * @param mode The navigation mode, e.g., "Day Navigation".
+     * @param nakshatra The name of the current Nakshatra.
+     * @return A string representing the resulting cardinal direction.
      */
     public static String getDirection(String mode, String nakshatra) {
 

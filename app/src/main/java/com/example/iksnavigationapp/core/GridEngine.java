@@ -1,7 +1,7 @@
 package com.example.iksnavigationapp.core;
 
 /**
- * This class represents the grid engine, which is not currently implemented.
+ * GridEngine is a placeholder class for future grid-based navigation logic.
  */
 public class GridEngine {
 }

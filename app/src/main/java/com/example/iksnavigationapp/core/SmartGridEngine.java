@@ -5,14 +5,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * SmartGridEngine implements a grid-based pathfinding system using celestial directions for weights.
- * It uses Dijkstra's algorithm to navigate a custom grid and provides text-based instructions.
+ * SmartGridEngine handles navigation within a custom grid, using weighted directions.
+ * It employs Dijkstra's algorithm to determine the most efficient route.
  */
 public class SmartGridEngine {
 
     /**
-     * Node represents a single cell in the navigation grid with its coordinates and accumulated cost.
-     * It is used by the PriorityQueue to explore the grid efficiently during pathfinding.
+     * Node represents a cell in the grid with a cost associated with reaching it.
      */
     private static class Node {
         int row, col, cost;
@@ -36,8 +35,9 @@ public class SmartGridEngine {
     private int cols = originalGrid[0].length;
 
     /**
-     * navigate calculates the best path from start to destination based on a preferred celestial direction.
-     * It returns a formatted string containing the visual grid path and step-by-step movement instructions.
+     * Executes the pathfinding logic on the grid based on a preferred celestial direction.
+     * @param celestialDirection The preferred direction, which influences movement costs.
+     * @return A string containing the grid visualization and navigation instructions.
      */
     public String navigate(String celestialDirection) {
 
@@ -103,8 +103,7 @@ public class SmartGridEngine {
     }
 
     /**
-     * getDirectionalMovesWithCost returns possible movements from a cell, weighted by the current celestial direction.
-     * Moving in the preferred celestial direction costs less than moving in other directions.
+     * Defines possible moves from a cell and their respective costs based on the preferred direction.
      */
     private int[][] getDirectionalMovesWithCost(String dir) {
 
@@ -147,8 +146,7 @@ public class SmartGridEngine {
     }
 
     /**
-     * isValid determines if a target grid cell is within boundaries and is not an obstacle.
-     * It ensures the navigation algorithm stays within the grid and avoids '#' characters.
+     * Validates if a specific row and column index is within the grid bounds and is not an obstacle.
      */
     private boolean isValid(int row, int col) {
 
@@ -160,8 +158,7 @@ public class SmartGridEngine {
     }
 
     /**
-     * reconstruct traces back the path from the destination to the start using parent pointers.
-     * It also prepares a visual representation of the path on a copy of the original grid.
+     * Traces back from the destination to the source to build the path list and visual grid.
      */
     private String reconstruct(int[][] parentRow,
                                int[][] parentCol,
@@ -206,8 +203,7 @@ public class SmartGridEngine {
     }
 
     /**
-     * generateInstructions converts the list of grid coordinates into human-readable movement directions.
-     * It compares adjacent nodes in the path to determine if the move is North, South, East, or West.
+     * Converts the list of path coordinates into human-readable movement steps.
      */
     private String generateInstructions(List<int[]> pathList) {
 
@@ -234,8 +230,7 @@ public class SmartGridEngine {
     }
 
     /**
-     * getFormattedGrid creates a multi-line string representation of the navigation grid.
-     * It is used to visually present the path and obstacles in the final output text.
+     * Formats the 2D grid array into a multi-line string for text output.
      */
     private String getFormattedGrid(char[][] gridToPrint) {
 

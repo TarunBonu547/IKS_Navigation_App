@@ -1,8 +1,8 @@
 package com.example.iksnavigationapp.data;
 
 /**
- * NakshatraData provides a mapping between hours of the day and lunar mansions (Nakshatras).
- * It is used to determine the current Nakshatra for celestial-based navigation calculations.
+ * NakshatraData is a utility class providing access to Nakshatra (lunar mansion) names.
+ * It maps the time of day to one of the 27 Nakshatras based on traditional IKS calculations.
  */
 public class NakshatraData {
     private static String[] Nakshatras = {
@@ -17,8 +17,9 @@ public class NakshatraData {
     };
 
     /**
-     * getNakshatra calculates the specific lunar mansion corresponding to a given hour.
-     * It maps the 24-hour day to the 27 Nakshatras used in Indian Knowledge Systems.
+     * Calculates and returns the Nakshatra name corresponding to the given hour.
+     * @param hour The hour of the day (0-23).
+     * @return The name of the Nakshatra associated with that time period.
      */
     public static String getNakshatra(int hour){
 

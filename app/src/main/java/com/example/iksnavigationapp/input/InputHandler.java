@@ -4,13 +4,12 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 
 /**
- * InputHandler provides utility methods for retrieving and formatting time-related information.
- * It is used throughout the app to get the current timestamp and hour for IKS calculations.
+ * InputHandler handles retrieving and formatting system date and time information.
  */
 public class InputHandler {
     /**
-     * getFormattedDateTime returns the current system date and time as a standardized string.
-     * It uses the "dd-MM-yyyy HH:mm:ss" pattern for consistent display in the UI.
+     * Obtains the current system time and formats it as a string (dd-MM-yyyy HH:mm:ss).
+     * @return The formatted date and time string.
      */
     public static String getFormattedDateTime() {
         LocalDateTime obj = LocalDateTime.now();
@@ -21,8 +20,8 @@ public class InputHandler {
     }
 
     /**
-     * getCurrentHour retrieves the current hour from the system time in 24-hour format.
-     * This integer is primarily used to determine the active Nakshatra for navigation.
+     * Extracts the current hour of the day from the system clock.
+     * @return The current hour as an integer (0-23).
      */
     public static int getCurrentHour() {
 
