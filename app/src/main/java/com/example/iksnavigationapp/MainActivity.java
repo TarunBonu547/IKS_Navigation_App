@@ -1,675 +1,320 @@
 package com.example.iksnavigationapp;
 
+import android.content.Intent;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.Settings;
+import android.util.Log;
+import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
-import android.widget.ImageView;
-import android.widget.Spinner;
+import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.view.WindowCompat;
 
-import java.io.InputStream;
+import com.google.android.material.floatingactionbutton.FloatingActionButton;
+import com.graphhopper.GHRequest;
+import com.graphhopper.GHResponse;
+import com.graphhopper.GraphHopper;
+import com.graphhopper.config.Profile;
+import com.graphhopper.util.PointList;
+
+import org.mapsforge.core.graphics.Cap;
+import org.mapsforge.core.graphics.Join;
+import org.mapsforge.core.graphics.Paint;
+import org.mapsforge.core.graphics.Style;
+import org.mapsforge.core.model.LatLong;
+import org.mapsforge.map.android.graphics.AndroidGraphicFactory;
+import org.mapsforge.map.android.util.AndroidUtil;
+import org.mapsforge.map.android.view.MapView;
+import org.mapsforge.map.datastore.MapDataStore;
+import org.mapsforge.map.layer.cache.TileCache;
+import org.mapsforge.map.layer.overlay.Marker;
+import org.mapsforge.map.layer.overlay.Polyline;
+import org.mapsforge.map.layer.renderer.TileRendererLayer;
+import org.mapsforge.map.reader.MapFile;
+import org.mapsforge.map.rendertheme.InternalRenderTheme;
+
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
-
-import org.osmdroid.config.Configuration;
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory;
-import org.osmdroid.util.GeoPoint;
-import org.osmdroid.views.MapView;
-import org.osmdroid.views.MapController;
-
-import org.osmdroid.views.overlay.Marker;
-import org.osmdroid.views.overlay.Polyline;
+import java.util.Locale;
 
 /**
- * MainActivity is the primary entry point of the application.
- * It manages the map display using osmdroid and handles user interactions for pathfinding.
+ * Hyderabad IKS Navigation - Fresh Start Implementation
+ * GraphHopper 7.0 + Mapsforge + Draggable Markers
  */
 public class MainActivity extends AppCompatActivity {
 
+    private enum Mode { NONE, START, END }
+    private Mode selectionMode = Mode.NONE;
 
-    private ArrayList<GeoPoint> savedRoutePoints = new ArrayList<>();
+    private MapView mapView;
+    private TextView tvStatus, tvProgressPercent;
+    private ProgressBar progressBar;
+    private View bottomBar, permissionOverlay;
+    private FloatingActionButton fabNavigate;
 
-    private TextView routeETA;
-    private View bottomCard;
-    private TextView routeDistance;
+    private GraphHopper hopper;
+    private LatLong startPoint, endPoint;
+    private DraggableMarker startMarker, endMarker;
+    private DraggableMarker draggingMarker = null;
+    private Polyline routePolyline;
+    
+    private boolean isInitialized = false;
+    private static final LatLong CHARMINAR = new LatLong(17.3616, 78.4747);
+    private static final String TAG = "HyderabadNav";
 
-    private View card;
-    private ImageView fab;
-
-    private Spinner startSpinner, endSpinner;
-    private TextView outputText;
-    private Button computeButton;
-
-    private MapView osmMap;
-
-    private final ArrayList<Landmark> landmarks = new ArrayList<>();
-    private final ArrayList<ArrayList<Edge>> graph = new ArrayList<>();
-
-    private final ArrayList<String> blockedEdges = new ArrayList<>();
-
-
-    /**
-     * PathResult holds the calculated path as a list of landmark indices and the total travel cost.
-     */
-    static class PathResult {
-        ArrayList<Integer> path;
-        double totalCost;
-
-        PathResult(ArrayList<Integer> path, double totalCost) {
-            this.path = path;
-            this.totalCost = totalCost;
-        }
-    }
-
-    /**
-     * Called when the activity is first created. Initializes configurations, UI elements, and data structures.
-     */
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-
-        Configuration.getInstance().load(
-                getApplicationContext(),
-                getSharedPreferences("osmdroid", MODE_PRIVATE)
-        );
-
-        Configuration.getInstance().setUserAgentValue(getPackageName());
-
-        WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
-        getWindow().setStatusBarColor(getResources().getColor(R.color.black));
-
-
+        AndroidGraphicFactory.createInstance(getApplication());
         setContentView(R.layout.activity_main);
 
-        card = findViewById(R.id.topCard);
-        fab = findViewById(R.id.floatingBtn);
+        // Bind Views
+        mapView = findViewById(R.id.mapView);
+        tvStatus = findViewById(R.id.tvStatus);
+        tvProgressPercent = findViewById(R.id.tvProgressPercent);
+        progressBar = findViewById(R.id.importProgressBar);
+        bottomBar = findViewById(R.id.bottomBar);
+        fabNavigate = findViewById(R.id.fabNavigate);
+        permissionOverlay = findViewById(R.id.permissionOverlay);
 
-        bottomCard = findViewById(R.id.bottomCard);
-        routeDistance = findViewById(R.id.routeDistance);
-
-        routeETA = findViewById(R.id.routeETA);
-
-        fab.setOnClickListener(v -> {
-            card.setTranslationY(-card.getHeight());
-            card.setAlpha(0f);
-            card.setVisibility(View.VISIBLE);
-
-            card.animate()
-                    .translationY(0)
-                    .alpha(1f)
-                    .setDuration(300);
-
-            fab.animate()
-                    .scaleX(0f)
-                    .scaleY(0f)
-                    .alpha(0f)
-                    .setDuration(200)
-                    .withEndAction(() -> fab.setVisibility(View.GONE));
-
-            bottomCard.animate()
-                    .translationY(300f)
-                    .setDuration(200)
-                    .withEndAction(() -> bottomCard.setVisibility(View.GONE));
-
-            fab.bringToFront();
-
-
+        findViewById(R.id.btnGrantPermission).setOnClickListener(v -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                intent.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(intent);
+            }
         });
 
-        Configuration.getInstance().setUserAgentValue(getPackageName());
-
-        osmMap = findViewById(R.id.osmMap);
-        osmMap.setTileSource(TileSourceFactory.MAPNIK);
-        osmMap.setMultiTouchControls(true);
-
-        GeoPoint fixedLocation = new GeoPoint(17.3850, 78.4867);
-
-        MapController controller = (MapController) osmMap.getController();
-        controller.setZoom(15.0);
-        controller.setCenter(fixedLocation);
-
-
-        initializeUI();
-        initializeGraph();
-        setupSpinners();
-        setupListeners();
-    }
-
-    /**
-     * Links Java objects to their respective view components in the layout XML.
-     */
-    private void initializeUI() {
-        startSpinner = findViewById(R.id.startSpinner);
-        endSpinner = findViewById(R.id.endSpinner);
-        outputText = findViewById(R.id.outputText);
-        computeButton = findViewById(R.id.computeButton);
-    }
-
-    /**
-     * Loads pre-defined route coordinate data from a JSON asset file based on start and end points.
-     */
-    public ArrayList<GeoPoint> loadRouteFromJSON(int start, int end) {
-
-        ArrayList<GeoPoint> points = new ArrayList<>();
-
-        try {
-            String fileName = "route_" + start + "_" + end + ".json";
-
-            InputStream is = getAssets().open(fileName);
-
-            int size = is.available();
-            byte[] buffer = new byte[size];
-            is.read(buffer);
-            is.close();
-
-            String json = new String(buffer, "UTF-8");
-
-            org.json.JSONArray array = new org.json.JSONArray(json);
-
-            for (int i = 0; i < array.length(); i++) {
-                org.json.JSONArray coord = array.getJSONArray(i);
-
-                double lat = coord.getDouble(0);
-                double lon = coord.getDouble(1);
-
-                points.add(new GeoPoint(lat, lon));
-            }
-
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-
-        return points;
-    }
-
-    /**
-     * Configures the Spinners used for selecting start and destination landmarks.
-     */
-    private void setupSpinners() {
-
-        ArrayList<String> landmarkNames = new ArrayList<>();
-
-        for (Landmark lm : landmarks) {
-            landmarkNames.add(lm.name);
-        }
-
-        ArrayAdapter<String> adapter = new ArrayAdapter<String>(
-                this,
-                R.layout.spinner_selected_item,
-                landmarkNames
-        ) {
-            @Override
-            public View getView(int position, View convertView, ViewGroup parent) {
-                View view = super.getView(position, convertView, parent);
-                TextView text = (TextView) view;
-                text.setTextColor(android.graphics.Color.BLACK); 
-                return view;
-            }
-
-            @Override
-            public View getDropDownView(int position, View convertView, ViewGroup parent) {
-                View view = super.getDropDownView(position, convertView, parent);
-                TextView text = (TextView) view;
-                text.setTextColor(android.graphics.Color.BLACK);
-                return view;
-            }
-        };
-
-        adapter.setDropDownViewResource(R.layout.spinner_item);
-
-        startSpinner.setAdapter(adapter);
-        endSpinner.setAdapter(adapter);
-
-        startSpinner.setSelection(0);
-        endSpinner.setSelection(1);
-    }
-
-    /**
-     * Assigns click listeners to UI buttons to trigger pathfinding and route display logic.
-     */
-    private void setupListeners() {
-
-        computeButton.setOnClickListener(v -> {
-
-            int startIndex = startSpinner.getSelectedItemPosition();
-            int endIndex = endSpinner.getSelectedItemPosition();
-
-            if (startIndex == endIndex) {
-                outputText.setText("Start and Destination cannot be the same.");
-                return;
-            }
-
-            PathResult result = runDijkstra(startIndex, endIndex);
-
-            Landmark startLm = landmarks.get(startIndex);
-            Landmark endLm = landmarks.get(endIndex);
-
-            GeoPoint start = new GeoPoint(startLm.x, startLm.y);
-            GeoPoint end = new GeoPoint(endLm.x, endLm.y);
-
-            ArrayList<GeoPoint> route = loadRouteFromJSON(startIndex, endIndex);
-
-            if (route == null || route.isEmpty()) {
-                outputText.setText("Route not available");
-                return;
-            }
-
-            drawSavedRoute(route);
-
-            displayPathInfo(result);
-
-            card.animate()
-                    .translationY(-card.getHeight())
-                    .alpha(0f)
-                    .setDuration(300)
-                    .withEndAction(() -> card.setVisibility(View.GONE));
-
-            fab.setScaleX(0f);
-            fab.setScaleY(0f);
-            fab.setAlpha(0f);
-            fab.setVisibility(View.VISIBLE);
-
-            fab.animate()
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .alpha(1f)
-                    .setDuration(300);
-
-            routeDistance.setText("Distance: " + String.format("%.2f km", result.totalCost));
-
-            double distance = result.totalCost;
-            double speed = 40.0;
-
-            double timeHours = distance / speed;
-            int timeMinutes = (int) Math.round(timeHours * 60);
-
-            routeETA.setText("ETA: " + timeMinutes + " min");
-
-            bottomCard.setTranslationY(300f);
-            bottomCard.setVisibility(View.VISIBLE);
-
-            bottomCard.animate()
-                    .translationY(0)
-                    .setDuration(300);
-
-            routeDistance.setText("Distance: " + String.format("%.2f km", result.totalCost));
-
-
+        findViewById(R.id.btnSetStart).setOnClickListener(v -> {
+            selectionMode = Mode.START;
+            Toast.makeText(this, "Tap to place START marker", Toast.LENGTH_SHORT).show();
         });
+
+        findViewById(R.id.btnSetEnd).setOnClickListener(v -> {
+            selectionMode = Mode.END;
+            Toast.makeText(this, "Tap to place END marker", Toast.LENGTH_SHORT).show();
+        });
+
+        fabNavigate.setOnClickListener(v -> {
+            if (startPoint != null && endPoint != null) calculateRoute();
+            else Toast.makeText(this, "Set START and END points first", Toast.LENGTH_SHORT).show();
+        });
+
+        setupInteraction();
     }
 
-    /**
-     * Checks if a direct path between two landmark indices is currently marked as blocked.
-     */
-    private boolean isEdgeBlocked(int u, int v) {
-
-        String edge1 = u + "-" + v;
-        String edge2 = v + "-" + u;
-
-        return blockedEdges.contains(edge1) || blockedEdges.contains(edge2);
-    }
-
-    /**
-     * Initializes the landmarks and road network graph for pathfinding.
-     */
-    private void initializeGraph() {
-
-        landmarks.clear();
-        graph.clear();
-        blockedEdges.clear();
-
-        landmarks.add(new Landmark("Cyber Towers", 17.4504, 78.3816));   
-        landmarks.add(new Landmark("Shilparamam", 17.4526, 78.3783));   
-        landmarks.add(new Landmark("Inorbit Mall", 17.4340, 78.3866));  
-
-        for (int i = 0; i < landmarks.size(); i++) {
-            graph.add(new ArrayList<>());
-        }
-
-        addEdge(0, 1, 1.2); 
-        addEdge(1, 2, 2.0); 
-        addEdge(0, 2, 2.8); 
-
-        blockedEdges.add("0-1");
-    }
-
-    /**
-     * Adds a bidirectional weighted edge between two landmarks in the graph adjacency list.
-     */
-    private void addEdge(int from, int to, double distance) {
-        graph.get(from).add(new Edge(to, distance));
-        graph.get(to).add(new Edge(from, distance));
-    }
-
-    /**
-     * Executes Dijkstra's algorithm to find the shortest path between the source and destination landmarks.
-     */
-    private PathResult runDijkstra(int source, int destination) {
-
-        int n = landmarks.size();
-
-        double[] dist = new double[n];
-        int[] parent = new int[n];
-        boolean[] visited = new boolean[n];
-
-        for (int i = 0; i < n; i++) {
-            dist[i] = Double.MAX_VALUE;
-            parent[i] = -1;
-        }
-
-        dist[source] = 0;
-
-        for (int i = 0; i < n; i++) {
-
-            int u = -1;
-            double minDist = Double.MAX_VALUE;
-
-            for (int j = 0; j < n; j++) {
-                if (!visited[j] && dist[j] < minDist) {
-                    minDist = dist[j];
-                    u = j;
-                }
-            }
-
-            if (u == -1) break;
-
-            visited[u] = true;
-
-            for (Edge edge : graph.get(u)) {
-
-                int v = edge.to;
-                double weight = edge.distance;
-
-                if (isEdgeBlocked(u, v)) continue;
-
-                if (!visited[v] && dist[u] + weight < dist[v]) {
-                    dist[v] = dist[u] + weight;
-                    parent[v] = u;
-                }
-            }
-        }
-
-        ArrayList<Integer> path = new ArrayList<>();
-        int current = destination;
-
-        if (dist[destination] == Double.MAX_VALUE) {
-            return new PathResult(new ArrayList<>(), 0);
-        }
-
-        while (current != -1) {
-            path.add(0, current);
-            current = parent[current];
-        }
-
-        return new PathResult(path, dist[destination]);
-    }
-
-    /**
-     * Clears existing overlays and draws markers and a polyline connecting landmarks in the provided path.
-     */
-    private void drawPath(ArrayList<Integer> path) {
-
-        if (path.isEmpty()) return;
-
-        osmMap.getOverlays().clear();
-
-        ArrayList<GeoPoint> geoPoints = new ArrayList<>();
-
-        for (int i = 0; i < path.size(); i++) {
-            int index = path.get(i);
-            Landmark lm = landmarks.get(index);
-
-            GeoPoint point = new GeoPoint(lm.x, lm.y);
-            geoPoints.add(point);
-
-            Marker marker = new Marker(osmMap);
-            marker.setPosition(point);
-            marker.setTitle(lm.name);
-
-            marker.setIcon(getResources().getDrawable(org.osmdroid.library.R.drawable.marker_default));
-
-            if (i == 0) {
-                marker.getIcon().setTint(android.graphics.Color.GREEN); 
-            } else if (i == path.size() - 1) {
-                marker.getIcon().setTint(android.graphics.Color.RED); 
-            } else {
-                marker.getIcon().setTint(android.graphics.Color.BLUE); 
-            }
-
-            osmMap.getOverlays().add(marker);
-        }
-
-
-        Polyline line = new Polyline();
-        line.setPoints(geoPoints);
-        line.setWidth(10f);
-        line.setColor(android.graphics.Color.BLUE);
-
-        osmMap.getOverlays().add(line);
-
-        osmMap.getController().setCenter(geoPoints.get(0));
-
-
-        osmMap.invalidate();
-    }
-
-    /**
-     * Formats and displays textual navigation results, such as the sequence of landmarks and total distance.
-     */
-    private void displayPathInfo(PathResult result) {
-
-        if (result.path.isEmpty()) {
-            outputText.setText("No Path Available (Road Blocked).");
-            return;
-        }
-
-        StringBuilder info = new StringBuilder();
-
-        for (int i = 0; i < result.path.size(); i++) {
-            info.append(landmarks.get(result.path.get(i)).name);
-            if (i != result.path.size() - 1) {
-                info.append(" → ");
-            }
-        }
-
-        info.append("\n\nTotal Distance: ")
-                .append(String.format("%.2f km", result.totalCost));
-
-        outputText.setText(info.toString());
-    }
-
-    /**
-     * Resumes the map view when the activity comes to the foreground.
-     */
     @Override
     protected void onResume() {
         super.onResume();
-        if (osmMap != null) {
-            osmMap.onResume();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (Environment.isExternalStorageManager()) {
+                permissionOverlay.setVisibility(View.GONE);
+                if (!isInitialized) startNavigationEngine();
+            } else {
+                permissionOverlay.setVisibility(View.VISIBLE);
+            }
         }
     }
 
-    /**
-     * Pauses the map view when the activity goes into the background to save resources.
-     */
-    @Override
-    protected void onPause() {
-        super.onPause();
-        if (osmMap != null) {
-            osmMap.onPause();
-        }
-    }
-
-    /**
-     * Asynchronously fetches route data from an OSRM server for the given start and end points.
-     */
-    private void fetchRoute(GeoPoint start, GeoPoint end) {
+    private void startNavigationEngine() {
+        if (isInitialized) return;
+        isInitialized = true;
 
         new Thread(() -> {
             try {
-                String urlString = "https://router.project-osrm.org/route/v1/driving/"
-                        + start.getLongitude() + "," + start.getLatitude() + ";"
-                        + end.getLongitude() + "," + end.getLatitude()
-                        + "?overview=full&geometries=geojson";
+                File root = getExternalFilesDir(null);
+                File mapFile = new File(root, "map_data.map");
+                File pbfFile = new File(root, "routing_data.pbf");
+                File cacheDir = new File(root, "graph-cache");
 
-                java.net.URL url = new java.net.URL(urlString);
-                java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("GET");
-
-                java.io.BufferedReader reader = new java.io.BufferedReader(
-                        new java.io.InputStreamReader(conn.getInputStream())
-                );
-
-                StringBuilder response = new StringBuilder();
-                String line;
-
-                while ((line = reader.readLine()) != null) {
-                    response.append(line);
+                if (!mapFile.exists() || !pbfFile.exists()) {
+                    updateStatus("Error: Required files missing!", Color.RED);
+                    return;
                 }
 
-                reader.close();
+                // 1. Setup Mapsforge
+                runOnUiThread(() -> {
+                    mapView.setClickable(true);
+                    mapView.setBuiltInZoomControls(true);
+                    TileCache tileCache = AndroidUtil.createTileCache(this, "mapcache",
+                            mapView.getModel().displayModel.getTileSize(), 1f,
+                            mapView.getModel().frameBufferModel.getOverdrawFactor());
+                    MapDataStore store = new MapFile(mapFile);
+                    TileRendererLayer layer = new TileRendererLayer(tileCache, store,
+                            mapView.getModel().mapViewPosition, AndroidGraphicFactory.INSTANCE);
+                    layer.setXmlRenderTheme(InternalRenderTheme.DEFAULT);
+                    mapView.getLayerManager().getLayers().add(layer);
+                    mapView.getModel().mapViewPosition.setCenter(CHARMINAR);
+                    mapView.getModel().mapViewPosition.setZoomLevel((byte) 16);
+                });
 
-                parseAndDrawRoute(response.toString());
+                // 2. Setup GraphHopper 7.0
+                updateProgress(20, "Configuring Routing...");
+                hopper = new GraphHopper();
+                hopper.setOSMFile(pbfFile.getAbsolutePath());
+                hopper.setGraphHopperLocation(cacheDir.getAbsolutePath());
+                
+                // Pedestrian Profile
+                Profile profile = new Profile("foot").setVehicle("foot").setWeighting("fastest");
+                hopper.setProfiles(profile);
+                
+                // Fast Init: CH is disabled by default in 7.0 if no CHProfiles are added.
+                // This replaces the old setCHEnabled(false) call.
+
+                updateProgress(50, "Importing Hyderabad Data...");
+                hopper.importOrLoad();
+                
+                updateProgress(100, "Done");
+
+                runOnUiThread(() -> {
+                    tvStatus.setText("Hyderabad IKS Engine Ready");
+                    tvStatus.setTextColor(Color.GREEN);
+                    progressBar.setVisibility(View.GONE);
+                    tvProgressPercent.setVisibility(View.GONE);
+                    bottomBar.setVisibility(View.VISIBLE);
+                    fabNavigate.setVisibility(View.VISIBLE);
+                    Toast.makeText(this, "Hyderabad IKS Engine Ready", Toast.LENGTH_SHORT).show();
+                });
 
             } catch (Exception e) {
-                e.printStackTrace();
+                Log.e(TAG, "Initialization Failed", e);
+                updateStatus("Engine Failed: " + e.getMessage(), Color.RED);
             }
         }).start();
     }
 
-    /**
-     * Parses a GeoJSON route response and updates the map UI with the polyline and markers on the main thread.
-     */
-    private void parseAndDrawRoute(String json) {
+    private void updateStatus(String msg, int color) {
+        runOnUiThread(() -> {
+            tvStatus.setText(msg);
+            tvStatus.setTextColor(color);
+        });
+    }
 
-        try {
-            org.json.JSONObject obj = new org.json.JSONObject(json);
-            org.json.JSONArray routes = obj.getJSONArray("routes");
+    private void updateProgress(int progress, String msg) {
+        runOnUiThread(() -> {
+            progressBar.setProgress(progress);
+            tvProgressPercent.setText(progress + "% - " + msg);
+        });
+    }
 
-            if (routes.length() == 0) return;
-
-            org.json.JSONObject route = routes.getJSONObject(0);
-            org.json.JSONObject geometry = route.getJSONObject("geometry");
-            org.json.JSONArray coordinates = geometry.getJSONArray("coordinates");
-
-            ArrayList<GeoPoint> routePoints = new ArrayList<>();
-
-            for (int i = 0; i < coordinates.length(); i++) {
-                org.json.JSONArray coord = coordinates.getJSONArray(i);
-
-                double lon = coord.getDouble(0);
-                double lat = coord.getDouble(1);
-
-                routePoints.add(new GeoPoint(lat, lon));
+    private void calculateRoute() {
+        new Thread(() -> {
+            try {
+                updateStatus("Calculating Route...", Color.CYAN);
+                GHRequest req = new GHRequest(startPoint.latitude, startPoint.longitude, endPoint.latitude, endPoint.longitude)
+                        .setProfile("foot").setLocale(Locale.US);
+                GHResponse res = hopper.route(req);
+                
+                runOnUiThread(() -> {
+                    if (!res.hasErrors()) {
+                        drawRoute(res.getBest().getPoints());
+                        updateStatus("Hyderabad IKS Engine Ready", Color.GREEN);
+                    } else {
+                        Toast.makeText(this, "Route Error: " + res.getErrors().get(0).getMessage(), Toast.LENGTH_LONG).show();
+                        updateStatus("Routing Error", Color.YELLOW);
+                    }
+                });
+            } catch (Exception e) {
+                Log.e(TAG, "Routing failed", e);
             }
+        }).start();
+    }
 
-            for (GeoPoint p : routePoints) {
-                android.util.Log.d("ROUTE", p.getLatitude() + ", " + p.getLongitude());
-            }
-
-            savedRoutePoints = routePoints;
-
-            runOnUiThread(() -> {
-
-                osmMap.getOverlays().clear();
-
-                Polyline line = new Polyline();
-                line.setPoints(routePoints);
-                line.setWidth(10f);
-                line.setColor(android.graphics.Color.BLUE);
-                osmMap.getOverlays().add(line);
-
-                if (routePoints.size() > 0) {
-                    Marker startMarker = new Marker(osmMap);
-                    startMarker.setPosition(routePoints.get(0));
-                    startMarker.setTitle("Start");
-                    startMarker.setIcon(getResources().getDrawable(org.osmdroid.library.R.drawable.marker_default));
-                    startMarker.getIcon().setTint(android.graphics.Color.GREEN);
-                    osmMap.getOverlays().add(startMarker);
-
-                    Marker endMarker = new Marker(osmMap);
-                    endMarker.setPosition(routePoints.get(routePoints.size() - 1));
-                    endMarker.setTitle("End");
-                    endMarker.setIcon(getResources().getDrawable(org.osmdroid.library.R.drawable.marker_default));
-                    endMarker.getIcon().setTint(android.graphics.Color.RED);
-                    osmMap.getOverlays().add(endMarker);
-
-                    osmMap.getController().setCenter(routePoints.get(0));
-                    osmMap.getController().setZoom(15.0);
-                }
-
-                osmMap.invalidate();
-            });
-
-        } catch (Exception e) {
-            e.printStackTrace();
+    private void drawRoute(PointList points) {
+        if (routePolyline != null) mapView.getLayerManager().getLayers().remove(routePolyline);
+        
+        Paint paint = AndroidGraphicFactory.INSTANCE.createPaint();
+        paint.setColor(Color.RED);
+        paint.setStrokeWidth(12);
+        paint.setStyle(Style.STROKE);
+        paint.setStrokeCap(Cap.ROUND);
+        paint.setStrokeJoin(Join.ROUND);
+        
+        routePolyline = new Polyline(paint, AndroidGraphicFactory.INSTANCE);
+        List<LatLong> list = new ArrayList<>();
+        for (int i = 0; i < points.size(); i++) {
+            list.add(new LatLong(points.getLat(i), points.getLon(i)));
         }
-
+        routePolyline.setPoints(list);
+        mapView.getLayerManager().getLayers().add(routePolyline);
     }
 
-    /**
-     * Draws a list of route points on the map and zooms to fit the entire route bounding box.
-     */
-    public void drawSavedRoute(List<GeoPoint> routePoints) {
-
-        if (routePoints == null || routePoints.isEmpty()) return;
-
-        osmMap.getOverlays().clear();
-
-        Polyline line = new Polyline();
-        line.setPoints(routePoints);
-        line.setWidth(10f);
-        line.setColor(android.graphics.Color.BLUE);
-        osmMap.getOverlays().add(line);
-
-        Marker startMarker = new Marker(osmMap);
-        startMarker.setPosition(routePoints.get(0));
-        startMarker.setTitle("Start");
-        startMarker.setIcon(getResources().getDrawable(org.osmdroid.library.R.drawable.marker_default));
-        startMarker.getIcon().setTint(android.graphics.Color.GREEN);
-        osmMap.getOverlays().add(startMarker);
-
-        Marker endMarker = new Marker(osmMap);
-        endMarker.setPosition(routePoints.get(routePoints.size() - 1));
-        endMarker.setTitle("End");
-        endMarker.setIcon(getResources().getDrawable(org.osmdroid.library.R.drawable.marker_default));
-        endMarker.getIcon().setTint(android.graphics.Color.RED);
-        osmMap.getOverlays().add(endMarker);
-
-
-        MapController controller = (MapController) osmMap.getController();
-
-        controller.setZoom(13.0);
-
-        org.osmdroid.util.BoundingBox boundingBox =
-                org.osmdroid.util.BoundingBox.fromGeoPoints(routePoints);
-
-        GeoPoint center = boundingBox.getCenterWithDateLine();
-        controller.animateTo(center);
-
-        new android.os.Handler().postDelayed(() -> {
-            osmMap.zoomToBoundingBox(boundingBox, true);
-        }, 600);
-
-        osmMap.invalidate();
+    private void setupInteraction() {
+        mapView.setOnTouchListener((v, event) -> {
+            // Handle Dragging
+            if (draggingMarker != null) {
+                if (event.getAction() == MotionEvent.ACTION_MOVE) {
+                    LatLong pos = mapView.getMapViewProjection().fromPixels(event.getX(), event.getY());
+                    draggingMarker.setLatLong(pos);
+                    draggingMarker.requestRedraw();
+                    return true;
+                } else if (event.getAction() == MotionEvent.ACTION_UP) {
+                    if (draggingMarker.isStart) startPoint = draggingMarker.getLatLong();
+                    else endPoint = draggingMarker.getLatLong();
+                    draggingMarker = null;
+                    if (routePolyline != null) mapView.getLayerManager().getLayers().remove(routePolyline);
+                    v.performClick();
+                    return true;
+                }
+            }
+            // Handle Placing New Markers
+            if (event.getAction() == MotionEvent.ACTION_UP && selectionMode != Mode.NONE) {
+                LatLong pos = mapView.getMapViewProjection().fromPixels(event.getX(), event.getY());
+                if (selectionMode == Mode.START) {
+                    if (startMarker != null) mapView.getLayerManager().getLayers().remove(startMarker);
+                    startPoint = pos;
+                    startMarker = new DraggableMarker(pos, true);
+                    mapView.getLayerManager().getLayers().add(startMarker);
+                } else if (selectionMode == Mode.END) {
+                    if (endMarker != null) mapView.getLayerManager().getLayers().remove(endMarker);
+                    endPoint = pos;
+                    endMarker = new DraggableMarker(pos, false);
+                    mapView.getLayerManager().getLayers().add(endMarker);
+                }
+                selectionMode = Mode.NONE;
+                if (routePolyline != null) mapView.getLayerManager().getLayers().remove(routePolyline);
+                v.performClick();
+                return true;
+            }
+            return false;
+        });
     }
 
-    /**
-     * Returns a static list of points representing a default offline route for testing.
-     */
-    public List<GeoPoint> getOfflineRoute() {
-        List<GeoPoint> points = new ArrayList<>();
+    private class DraggableMarker extends Marker {
+        final boolean isStart;
+        DraggableMarker(LatLong ll, boolean start) {
+            super(ll, null, 0, 0);
+            this.isStart = start;
+            android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(60, 60, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas c = new android.graphics.Canvas(b);
+            android.graphics.Paint p = new android.graphics.Paint();
+            p.setColor(start ? Color.GREEN : Color.RED);
+            p.setAntiAlias(true);
+            c.drawCircle(30, 30, 25, p);
+            setBitmap(AndroidGraphicFactory.convertToBitmap(new android.graphics.drawable.BitmapDrawable(getResources(), b)));
+        }
+        @Override public boolean onLongPress(LatLong tapLatLong, org.mapsforge.core.model.Point layerXY, org.mapsforge.core.model.Point tapXY) {
+            org.mapsforge.core.model.Point mPos = mapView.getMapViewProjection().toPixels(getLatLong());
+            if (mPos != null && Math.hypot(mPos.x - tapXY.x, mPos.y - tapXY.y) < 100) {
+                draggingMarker = this;
+                return true;
+            }
+            return false;
+        }
+    }
 
-        points.add(new GeoPoint(17.4504, 78.3816));
-        points.add(new GeoPoint(17.4510, 78.3821));
-        points.add(new GeoPoint(17.4518, 78.3830));
-        points.add(new GeoPoint(17.4526, 78.3783));
-
-        return points;
+    @Override
+    protected void onDestroy() {
+        if (mapView != null) mapView.destroyAll();
+        if (hopper != null) hopper.close();
+        super.onDestroy();
     }
 }

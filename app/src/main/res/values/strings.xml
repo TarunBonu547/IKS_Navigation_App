@@ -1,3 +1,25 @@
 <resources>
-    <string name="app_name">IKS Navigation App</string>
+    <string name="app_name">Siddhantanav</string>
+    <string name="start">Start</string>
+    <string name="stop">Stop</string>
+    <string name="calibrate">Calibrate</string>
+    <string name="person_position">Current Position</string>
+    <string name="select_start">Set Start</string>
+    <string name="select_end">Set End</string>
+    <string name="confirm_position">Confirm Position</string>
+    <string name="calculate">Go</string>
+    <string name="distance_format">Distance: %.1fm</string>
+    <string name="distance_initial">Distance: 0m</string>
+
+    <string name="engine_loading">Engine: Loading...</string>
+    <string name="engine_loading_wait">Engine: Loading (Please Wait...)</string>
+    <string name="engine_ready">Total Map Ready</string>
+    <string name="progress_format">%1$d%% (%2$s)</string>
+    <string name="engine_routing">Engine: Routing...</string>
+
+    <string name="tap_start">Tap map to place START marker</string>
+    <string name="tap_end">Tap map to place END marker</string>
+    <string name="set_points_first">Please set both START and END points first</string>
+    <string name="routing_failed">Routing failed</string>
+    <string name="dragging_marker">Dragging Marker...</string>
 </resources>
