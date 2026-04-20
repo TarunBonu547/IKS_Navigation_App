@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Main Background (Sandalwood/Parchment) -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/sandalwood_card" />
+            <stroke android:width="2dp" android:color="@color/manuscript_border" />
+            <corners android:radius="2dp" />
+        </shape>
+    </item>
+
+    <!-- Mandala-esque Corner Accents (Top Left) -->
+    <item android:width="20dp" android:height="20dp" android:gravity="top|start">
+        <rotate android:fromDegrees="45">
+            <shape android:shape="rectangle">
+                <stroke android:width="1dp" android:color="@color/sindoor_red" />
+            </shape>
+        </rotate>
+    </item>
+
+    <!-- Mandala-esque Corner Accents (Bottom Right) -->
+    <item android:width="20dp" android:height="20dp" android:gravity="bottom|end">
+        <rotate android:fromDegrees="45">
+            <shape android:shape="rectangle">
+                <stroke android:width="1dp" android:color="@color/sindoor_red" />
+            </shape>
+        </rotate>
+    </item>
+
+    <!-- Thin horizontal "Palm-Leaf" lines -->
+    <item android:top="4dp" android:bottom="4dp">
+        <shape android:shape="rectangle">
+            <stroke android:width="0.5dp" android:color="#22000000" />
+        </shape>
+    </item>
+</layer-list>

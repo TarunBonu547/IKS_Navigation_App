@@ -1,5 +1,7 @@
 package com.example.iksnavigationapp.core;
 
+import java.util.Locale;
+
 /**
  * DirectionCalculator provides logic to map a given navigation mode and Nakshatra to a cardinal direction.
  */
@@ -12,14 +14,16 @@ public class DirectionCalculator {
      * @return A string representing the resulting cardinal direction.
      */
     public static String getDirection(String mode, String nakshatra) {
-
+        if (mode == null || nakshatra == null) {
+            return "North-East";
+        }
 
         if (mode.equals("Day Navigation")) {
             return "East";
         }
 
 
-        nakshatra = nakshatra.toLowerCase();
+        nakshatra = nakshatra.toLowerCase(Locale.ROOT);
 
         switch (nakshatra) {
 

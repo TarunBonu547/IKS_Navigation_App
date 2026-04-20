@@ -1,146 +1,419 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#FFFFFF">
+    tools:ignore="HardcodedText"
+    android:background="#121212">
 
-    <!-- 🗺️ Mapsforge MapView -->
+    <!-- 🗺️ Edge-to-Edge Map Layer -->
     <org.mapsforge.map.android.view.MapView
         android:id="@+id/mapView"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
 
-    <!-- 📊 Status & Progress Card -->
+    <!-- 👁️ AR Layer -->
+    <androidx.camera.view.PreviewView
+        android:id="@+id/previewView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
+    <View
+        android:id="@+id/arFilter"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#44000000"
+        android:visibility="gone" />
+
+    <com.example.iksnavigationapp.AROverlayView
+        android:id="@+id/arOverlayView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
+    <RelativeLayout
+        android:id="@+id/arCrosshairLayout"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
+    <!-- 🌌 Celestial Header -->
     <com.google.android.material.card.MaterialCardView
-        android:id="@+id/statusCard"
-        android:layout_width="0dp"
+        android:id="@+id/glassHeader"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginHorizontal="20dp"
-        android:layout_marginTop="20dp"
-        app:cardBackgroundColor="#CC000000"
-        app:cardCornerRadius="16dp"
-        app:cardElevation="8dp"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent">
+        android:layout_margin="16dp"
+        app:cardCornerRadius="24dp"
+        app:cardElevation="12dp"
+        app:strokeWidth="2dp"
+        app:strokeColor="#4400F3FF"
+        app:cardBackgroundColor="#CC0A0F14">
+
+        <RelativeLayout
+            android:layout_width="match_parent"
+            android:layout_height="80dp"
+            android:paddingHorizontal="24dp">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_centerVertical="true"
+                android:orientation="vertical">
+                <TextView
+                    android:id="@+id/tvHeaderNakshatra"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="NAKSHATRA: ROHINI"
+                    android:textColor="#FF9933"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:letterSpacing="0.1" />
+                <TextView
+                    android:id="@+id/tvHeaderTithi"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="TITHI: SHUKLA ASHTAMI"
+                    android:textColor="#BBFFFFFF"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_alignParentEnd="true"
+                android:layout_centerVertical="true"
+                android:gravity="end"
+                android:orientation="vertical">
+                <TextView
+                    android:id="@+id/tvHeaderGhati"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="14:22:05 G"
+                    android:textColor="#FF9933"
+                    android:textSize="24sp"
+                    android:fontFamily="monospace" />
+                <TextView
+                    android:id="@+id/tvYojanas"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="0.00 YOJANAS"
+                    android:textColor="#00F3FF"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:shadowColor="#00F3FF"
+                    android:shadowRadius="10" />
+            </LinearLayout>
+
+        </RelativeLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <!-- 🔍 Search / Active Card Overlay -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="112dp"
+        android:orientation="vertical"
+        android:paddingHorizontal="16dp">
+
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/searchCard"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            app:cardCornerRadius="16dp"
+            app:cardBackgroundColor="#CC1A1A1A"
+            app:strokeWidth="1dp"
+            app:strokeColor="#33FFFFFF">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical"
+                android:layout_marginStart="16dp"
+                android:text="SEARCH DESTINATION..."
+                android:textColor="#88FFFFFF"
+                android:letterSpacing="0.1" />
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/navActiveCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:visibility="gone"
+            app:cardCornerRadius="16dp"
+            app:cardBackgroundColor="#EE121212"
+            app:strokeWidth="1.5dp"
+            app:strokeColor="#FF9933">
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
+                <TextView
+                    android:id="@+id/tvDistanceKm"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="DIST: 0.0 KM"
+                    android:textColor="#FF9933"
+                    android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/tvEta"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="ETA: -- MIN"
+                    android:textColor="#BBFFFFFF"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+    </LinearLayout>
+
+    <!-- 🕹️ Command Sidebar -->
+    <LinearLayout
+        android:id="@+id/commandSidebar"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="end|center_vertical"
+        android:layout_marginEnd="16dp"
+        android:orientation="vertical"
+        android:gravity="center">
+
+        <!-- [🕉️ IKS Toggle] -->
+        <com.google.android.material.floatingactionbutton.FloatingActionButton
+            android:id="@+id/btnIksToggle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            app:fabCustomSize="64dp"
+            app:srcCompat="@drawable/ic_om"
+            app:backgroundTint="#22FF9933"
+            app:tint="#FF9933"
+            app:strokeWidth="2.5dp"
+            app:strokeColor="#FF9933"
+            android:contentDescription="IKS Toggle" />
+
+        <!-- [📏 Units] -->
+        <com.google.android.material.floatingactionbutton.FloatingActionButton
+            android:id="@+id/btnUnitsToggle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            app:fabSize="mini"
+            app:srcCompat="@android:drawable/ic_menu_preferences"
+            app:backgroundTint="#2200F3FF"
+            app:tint="#00F3FF"
+            app:strokeWidth="2dp"
+            app:strokeColor="#00F3FF"
+            android:contentDescription="Units Toggle" />
+
+        <!-- [🌓 Drishti] -->
+        <com.google.android.material.floatingactionbutton.FloatingActionButton
+            android:id="@+id/btnThemeToggle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            app:fabSize="mini"
+            app:srcCompat="@android:drawable/ic_menu_day"
+            app:backgroundTint="#22FFFFFF"
+            app:tint="@color/white"
+            app:strokeWidth="2dp"
+            app:strokeColor="#FFFFFF"
+            android:contentDescription="Drishti Toggle" />
+
+        <!-- [🛰️ Recenter] -->
+        <com.google.android.material.floatingactionbutton.FloatingActionButton
+            android:id="@+id/btnRecalibrate"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            app:fabSize="mini"
+            app:srcCompat="@android:drawable/ic_menu_mylocation"
+            app:backgroundTint="#22FF4444"
+            app:tint="#FF4444"
+            app:strokeWidth="2dp"
+            app:strokeColor="#FF4444"
+            android:contentDescription="Recalibrate" />
+
+        <!-- [👁️ AR Switch] -->
+        <com.google.android.material.floatingactionbutton.FloatingActionButton
+            android:id="@+id/btnToggleAR"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:fabSize="mini"
+            app:srcCompat="@android:drawable/ic_menu_camera"
+            app:backgroundTint="#2200FF00"
+            app:tint="#00FF00"
+            app:strokeWidth="1.5dp"
+            app:strokeColor="#00FF00"
+            android:contentDescription="AR Toggle" />
+
+    </LinearLayout>
+
+    <!-- 🌌 Holographic Telemetry (PDR Status) -->
+    <LinearLayout
+        android:id="@+id/holographicTelemetry"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|start"
+        android:layout_marginStart="24dp"
+        android:layout_marginBottom="140dp"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/tvHoloDesantara"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="DES: 0.0000"
+            android:textColor="#8800CCFF"
+            android:textSize="12sp"
+            android:fontFamily="monospace"
+            android:shadowColor="#00CCFF"
+            android:shadowRadius="8" />
+
+        <TextView
+            android:id="@+id/tvHoloSteps"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="STEPS: 0"
+            android:textColor="#8800CCFF"
+            android:textSize="12sp"
+            android:fontFamily="monospace"
+            android:shadowColor="#00CCFF"
+            android:shadowRadius="8" />
+    </LinearLayout>
+
+    <!-- 🛑 Nischaya Dashboard -->
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/nischayaDashboard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        app:behavior_peekHeight="120dp"
+        app:layout_behavior="com.google.android.material.bottomsheet.BottomSheetBehavior"
+        android:background="#EE121212"
+        android:elevation="16dp">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="16dp">
+            android:padding="24dp">
+
+            <View
+                android:layout_width="48dp"
+                android:layout_height="4dp"
+                android:layout_gravity="center"
+                android:layout_marginBottom="24dp"
+                android:background="#33FFFFFF" />
 
             <TextView
-                android:id="@+id/tvStatus"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:text="Initializing Hyderabad IKS Engine..."
-                android:textColor="#FFFFFF"
+                android:text="PATH SELECTION"
+                android:textColor="@color/white"
+                android:textSize="14sp"
+                android:letterSpacing="0.2"
                 android:textStyle="bold" />
 
-            <ProgressBar
-                android:id="@+id/importProgressBar"
-                style="@style/Widget.AppCompat.ProgressBar.Horizontal"
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvRouteStreams"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:layout_marginTop="16dp">
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardShubhaMarga"
+                    android:layout_width="0dp"
+                    android:layout_height="80dp"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="8dp"
+                    app:cardCornerRadius="12dp"
+                    app:cardBackgroundColor="#22FF9933">
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:text="Shubha Marga" android:textColor="#FF9933" android:textStyle="bold"/>
+                </com.google.android.material.card.MaterialCardView>
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardNormalPath"
+                    android:layout_width="0dp"
+                    android:layout_height="80dp"
+                    android:layout_weight="1"
+                    android:layout_marginStart="8dp"
+                    app:cardCornerRadius="12dp"
+                    app:cardBackgroundColor="#22FFFFFF">
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:text="Normal Path" android:textColor="#FFFFFF" android:textStyle="bold"/>
+                </com.google.android.material.card.MaterialCardView>
+            </LinearLayout>
+
+            <ListView
+                android:id="@+id/lvVisibleNakshatras"
+                android:layout_width="match_parent"
+                android:layout_height="150dp"
+                android:layout_marginTop="16dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnPulseStart"
+                android:layout_width="match_parent"
+                android:layout_height="72dp"
+                android:layout_marginTop="32dp"
+                android:text="START JOURNEY"
+                android:textSize="18sp"
+                android:textStyle="bold"
+                app:cornerRadius="24dp"
+                android:backgroundTint="#FF9933"
+                android:textColor="@color/white" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnSetDestination"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:max="100"
-                android:progress="0" />
+                android:text="LOCK TARGET"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:textColor="#BBFFFFFF" />
 
-            <TextView
-                android:id="@+id/tvProgressPercent"
-                android:layout_width="wrap_content"
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnNavigate"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_marginTop="4dp"
-                android:text="0%"
-                android:textColor="#FFFFFF"
-                android:textSize="12sp" />
+                android:layout_marginTop="8dp"
+                android:text="NISHCHAYA | START" />
+
         </LinearLayout>
-    </com.google.android.material.card.MaterialCardView>
+    </androidx.core.widget.NestedScrollView>
 
-    <!-- 🚀 Navigation Action FAB -->
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        android:id="@+id/fabNavigate"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginEnd="16dp"
-        android:layout_marginBottom="16dp"
-        android:contentDescription="Navigate"
-        android:src="@android:drawable/ic_menu_directions"
-        android:visibility="gone"
-        app:layout_constraintBottom_toTopOf="@+id/bottomBar"
-        app:layout_constraintEnd_toEndOf="parent" />
-
-    <!-- 🎮 Bottom Controls -->
-    <LinearLayout
-        android:id="@+id/bottomBar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_margin="16dp"
-        android:orientation="horizontal"
-        android:visibility="gone"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent">
-
-        <Button
-            android:id="@+id/btnSetStart"
-            style="@style/Widget.Material3.Button.TonalButton"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="8dp"
-            android:layout_weight="1"
-            android:text="Start Point" />
-
-        <Button
-            android:id="@+id/btnSetEnd"
-            style="@style/Widget.Material3.Button.TonalButton"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="End Point" />
-    </LinearLayout>
-
-    <!-- 🛑 Permission Blocker Overlay -->
+    <!-- 📍 Locating Overlay -->
     <FrameLayout
-        android:id="@+id/permissionOverlay"
+        android:id="@+id/locatingOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#FFFFFF"
-        android:elevation="100dp"
+        android:background="#F2121212"
         android:visibility="gone">
-
-        <LinearLayout
+        <ProgressBar
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:gravity="center"
-            android:orientation="vertical"
-            android:padding="32dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:gravity="center"
-                android:text="Hyderabad Offline Maps\nAll Files Access Required"
-                android:textColor="#000000"
-                android:textSize="20sp"
-                android:textStyle="bold" />
-
-            <Button
-                android:id="@+id/btnGrantPermission"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="24dp"
-                android:text="GRANT PERMISSION" />
-        </LinearLayout>
+            android:indeterminateTint="#FF9933" />
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:layout_marginTop="64dp"
+            android:text="SYNCHRONIZING SIDDHANTA..."
+            android:textColor="#FF9933"
+            android:textStyle="bold"
+            android:letterSpacing="0.1" />
     </FrameLayout>
 
-</androidx.constraintlayout.widget.ConstraintLayout>
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
+        android:id="@+id/fabDropbox"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:contentDescription="@string/fab_dropbox_desc"
+        android:layout_gravity="bottom|end"
+        android:layout_margin="16dp"
+        android:layout_marginBottom="140dp"
+        app:srcCompat="@android:drawable/ic_input_add" />
+
+</androidx.coordinatorlayout.widget.CoordinatorLayout>

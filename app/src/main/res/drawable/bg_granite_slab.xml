@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="#40FFFFFF">
+    <item>
+        <layer-list>
+            <!-- Granite Body -->
+            <item>
+                <shape android:shape="rectangle">
+                    <solid android:color="@color/granite_slab" />
+                    <corners android:radius="4dp" />
+                </shape>
+            </item>
+
+            <!-- Bottom Shadow -->
+            <item android:top="2dp" android:left="2dp">
+                 <shape android:shape="rectangle">
+                    <solid android:color="#20000000" />
+                    <corners android:radius="4dp" />
+                </shape>
+            </item>
+
+            <!-- L-Shaped Gold Brackets (Vedic Style) -->
+            <!-- Top Left -->
+            <item android:right="200dp" android:bottom="40dp">
+                <shape android:shape="rectangle">
+                    <stroke android:width="2dp" android:color="@color/glowing_gold" />
+                </shape>
+            </item>
+            <!-- Top Right -->
+            <item android:left="200dp" android:bottom="40dp">
+                <shape android:shape="rectangle">
+                    <stroke android:width="2dp" android:color="@color/glowing_gold" />
+                </shape>
+            </item>
+            <!-- Bottom Left -->
+            <item android:right="200dp" android:top="40dp">
+                <shape android:shape="rectangle">
+                    <stroke android:width="2dp" android:color="@color/glowing_gold" />
+                </shape>
+            </item>
+            <!-- Bottom Right -->
+            <item android:left="200dp" android:top="40dp">
+                <shape android:shape="rectangle">
+                    <stroke android:width="2dp" android:color="@color/glowing_gold" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+</ripple>

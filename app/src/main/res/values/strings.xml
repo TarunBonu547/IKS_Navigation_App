@@ -11,15 +11,28 @@
     <string name="distance_format">Distance: %.1fm</string>
     <string name="distance_initial">Distance: 0m</string>
 
-    <string name="engine_loading">Engine: Loading...</string>
-    <string name="engine_loading_wait">Engine: Loading (Please Wait...)</string>
+    <string name="engine_loading">Engine: Loading…</string>
+    <string name="engine_loading_wait">Engine: Loading (Please Wait…)</string>
     <string name="engine_ready">Total Map Ready</string>
     <string name="progress_format">%1$d%% (%2$s)</string>
-    <string name="engine_routing">Engine: Routing...</string>
+    <string name="engine_routing">Engine: Routing…</string>
 
     <string name="tap_start">Tap map to place START marker</string>
     <string name="tap_end">Tap map to place END marker</string>
     <string name="set_points_first">Please set both START and END points first</string>
     <string name="routing_failed">Routing failed</string>
-    <string name="dragging_marker">Dragging Marker...</string>
+    <string name="dragging_marker">Dragging Marker…</string>
+    <string name="steps_zero">STEPS: 0</string>
+    <string name="steps_value">STEPS: %1$d</string>
+    <string name="dist_label">DIST: %1$s</string>
+    <string name="nakshatra_rohini">NAKSHATRA: ROHINI</string>
+    <string name="position_wifi_fixed">POSITION: WIFI-FIXED (HITECH HUB)</string>
+    <string name="position_tower_fixed">POSITION: TOWER-FIXED (VEDIC CALIBRATION)</string>
+    <string name="position_regional_fix">POSITION: REGIONAL-FIX (HITECH CITY)</string>
+    <string name="btn_nishchaya_start">NISHCHAYA | START</string>
+    <string name="eta_minutes">ETA: %1$d MIN</string>
+    <string name="tithi_shukla_ashtami">TITHI: SHUKLA ASHTAMI</string>
+    <string name="route_desc_auspicious">Auspicious Path | Dig-bala Optimized</string>
+    <string name="route_desc_shortest">Shortest Path | Standard</string>
+    <string name="fab_dropbox_desc">Open route controls</string>
 </resources>

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="#40FFFFFF">
+    <item>
+        <layer-list>
+            <!-- 3D Bevel Shadow -->
+            <item android:top="2dp" android:left="2dp">
+                <shape android:shape="oval">
+                    <solid android:color="#40000000" />
+                </shape>
+            </item>
+            <!-- Main Bronze Body -->
+            <item android:bottom="2dp" android:right="2dp">
+                <shape android:shape="oval">
+                    <gradient
+                        android:type="radial"
+                        android:gradientRadius="40dp"
+                        android:startColor="#A0522D"
+                        android:centerColor="@color/weathered_bronze"
+                        android:endColor="#4D2D00" />
+                    <stroke
+                        android:width="2dp"
+                        android:color="#B87333" />
+                </shape>
+            </item>
+            <!-- Noise/Texture Overlay (Simulated) -->
+            <item android:bottom="2dp" android:right="2dp">
+                <shape android:shape="oval">
+                    <gradient
+                        android:type="sweep"
+                        android:startColor="#10FFFFFF"
+                        android:endColor="#10000000" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+</ripple>

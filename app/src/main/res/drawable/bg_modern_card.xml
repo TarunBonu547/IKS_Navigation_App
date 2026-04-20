@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/modern_card_bg" />
+            <corners android:radius="24dp" />
+        </shape>
+    </item>
+    <!-- Subtle Saffron Accent at the bottom -->
+    <item android:top="2dp" android:gravity="bottom">
+        <shape android:shape="rectangle">
+            <size android:height="2dp" />
+            <solid android:color="@color/saffron_line" />
+        </shape>
+    </item>
+</layer-list>
