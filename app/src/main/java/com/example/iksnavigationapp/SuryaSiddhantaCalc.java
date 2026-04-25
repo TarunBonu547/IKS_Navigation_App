@@ -80,4 +80,18 @@ public class SuryaSiddhantaCalc {
         pos.azimuth = azimuth;
         return pos;
     }
+
+    public static String getLagna(double lat, double lon) {
+        // Highly simplified Lagna (Ascendant) calculation for demonstration
+        Calendar cal = Calendar.getInstance();
+        double hour = cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60.0;
+        
+        // Approx sidereal time + longitude factor
+        double st = (hour + lon / 15.0) % 24;
+        int rashiIndex = (int) (st / 2.0) % 12;
+        
+        String[] rashis = {"Mesha", "Vrishabha", "Mithuna", "Karka", "Simha", "Kanya", 
+                          "Tula", "Vrishchika", "Dhanu", "Makara", "Kumbha", "Meena"};
+        return rashis[rashiIndex];
+    }
 }

@@ -24,3 +24,10 @@ dependencyResolutionManagement {
 
 rootProject.name = "IKS Navigation App"
 include ':app'
+include ':vtm'
+include ':vtm-android'
+include ':vtm-themes'
+
+project(':vtm').projectDir = new File(settingsDir, 'vtm_sources')
+project(':vtm-android').projectDir = new File(settingsDir, 'vtm_android_sources')
+project(':vtm-themes').projectDir = new File(settingsDir, 'vtm_themes_sources')

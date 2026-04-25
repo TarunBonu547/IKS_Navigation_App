@@ -29,6 +29,17 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1,LICENSE.md,NOTICE.md}"
+            excludes += "META-INF/services/javax.annotation.processing.Processor"
+            excludes += "META-INF/services/com.sun.source.util.Plugin"
+            pickFirsts += "assets/symbols/**"
+            pickFirsts += "assets/patterns/**"
+            pickFirsts += "assets/vtm/**"
+            pickFirsts += "vtm/**"
+            pickFirsts += "symbols/**"
+            pickFirsts += "patterns/**"
+        }
+        jniLibs {
+            useLegacyPackaging false
         }
     }
     compileOptions {
@@ -53,7 +64,18 @@ dependencies {
     implementation libs.mapsforge.core
     implementation libs.jts.core
     implementation libs.graphhopper.core
+    implementation libs.osmosis.osm.binary
     implementation libs.javax.annotation.api
+    implementation libs.maplibre.android
+    implementation libs.maplibre.annotation
+    implementation libs.nanohttpd
+    implementation project(':vtm-android')
+    implementation project(':vtm-themes')
+    implementation project(':vtm')
+    implementation "org.mapsforge:vtm-android:${libs.versions.mapsforge.get()}:natives-armeabi-v7a"
+    implementation "org.mapsforge:vtm-android:${libs.versions.mapsforge.get()}:natives-arm64-v8a"
+    implementation "org.mapsforge:vtm-android:${libs.versions.mapsforge.get()}:natives-x86"
+    implementation "org.mapsforge:vtm-android:${libs.versions.mapsforge.get()}:natives-x86_64"
     implementation libs.camera.core
     implementation libs.camera.camera2
     implementation libs.camera.lifecycle

@@ -35,4 +35,33 @@
     <string name="route_desc_auspicious">Auspicious Path | Dig-bala Optimized</string>
     <string name="route_desc_shortest">Shortest Path | Standard</string>
     <string name="fab_dropbox_desc">Open route controls</string>
+
+    <!-- ── Bottom Sheet: Celestial Status Card ─── -->
+    <string name="card_celestial_title">CELESTIAL STATUS</string>
+    <string name="card_celestial_nakshatra">Nakshatra: —</string>
+    <string name="card_celestial_tithi">Tithi: —</string>
+    <string name="card_celestial_ghati">00:00 G</string>
+
+    <!-- ── Bottom Sheet: Navigation Summary Card ─── -->
+    <string name="card_nav_title">NAVIGATION</string>
+    <string name="card_nav_distance">0.00 km</string>
+    <string name="card_nav_eta">— min</string>
+    <string name="card_nav_steps">0 steps</string>
+
+    <!-- ── Dropdown: Path Auspiciousness Level ─── -->
+    <string name="dropdown_auspiciousness_label">Path Auspiciousness</string>
+    <string name="auspicious_normal">Normal</string>
+    <string name="auspicious_shubha">Shubha Marga</string>
+    <string name="auspicious_maha_shubha">Maha-Shubha</string>
+
+    <!-- ── Dropdown: IKS Layer Selection ─── -->
+    <string name="dropdown_iks_layer_label">IKS Layer</string>
+    <string name="iks_layer_standard">Standard Map</string>
+    <string name="iks_layer_vedic_grid">Vedic Grid Overlay</string>
+    <string name="iks_layer_nakshatra">Nakshatra Overlay</string>
+
+    <!-- ── Bottom Sheet Section Headers ─── -->
+    <string name="section_path_selection">PATH SELECTION</string>
+    <string name="section_route_config">ROUTE CONFIGURATION</string>
+    <string name="btn_start_journey">NISCHAYA — START</string>
 </resources>

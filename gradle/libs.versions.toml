@@ -11,8 +11,13 @@ desugar_jdk_libs = "2.1.5"
 camerax = "1.3.4"
 mapsforge = "0.20.0"
 jts = "1.19.0"
-graphhopper = "7.0"
+graphhopper = "3.0"
+osmosis-osm-binary = "0.47"
 javax_annotation = "1.3.2"
+maplibre = "11.0.0"
+maplibre-annotation = "3.0.2"
+nanohttpd = "2.3.1"
+androidsvg = "1.4"
 
 [libraries]
 junit = { group = "junit", name = "junit", version.ref = "junit" }
@@ -33,7 +38,15 @@ mapsforge-themes = { group = "org.mapsforge", name = "mapsforge-themes", version
 mapsforge-core = { group = "org.mapsforge", name = "mapsforge-core", version.ref = "mapsforge" }
 jts-core = { group = "org.locationtech.jts", name = "jts-core", version.ref = "jts" }
 graphhopper-core = { group = "com.graphhopper", name = "graphhopper-core", version.ref = "graphhopper" }
+osmosis-osm-binary = { group = "org.openstreetmap.osmosis", name = "osmosis-osm-binary", version.ref = "osmosis-osm-binary" }
 javax-annotation-api = { group = "javax.annotation", name = "javax.annotation-api", version.ref = "javax_annotation" }
+maplibre-android = { group = "org.maplibre.gl", name = "android-sdk", version.ref = "maplibre" }
+maplibre-annotation = { group = "org.maplibre.gl", name = "android-plugin-annotation-v9", version.ref = "maplibre-annotation" }
+nanohttpd = { group = "org.nanohttpd", name = "nanohttpd", version.ref = "nanohttpd" }
+androidsvg = { group = "com.caverock", name = "androidsvg", version.ref = "androidsvg" }
+vtm-android = { group = "org.mapsforge", name = "vtm-android", version.ref = "mapsforge" }
+vtm-themes = { group = "org.mapsforge", name = "vtm-themes", version.ref = "mapsforge" }
+vtm = { group = "org.mapsforge", name = "vtm", version.ref = "mapsforge" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

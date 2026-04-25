@@ -6,6 +6,7 @@ import org.mapsforge.core.model.LatLong;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -79,5 +80,31 @@ public class TowerRepository {
         return cellTowerMap.get(areaKey);
     }
 
+    public String getNearestTower(double lat, double lon) {
+        double minDistance = Double.MAX_VALUE;
+        String nearestId = "Unknown Landmark";
+
+        for (Map.Entry<String, LatLong> entry : cellTowerMap.entrySet()) {
+            LatLong tower = entry.getValue();
+            double dLat = Math.toRadians(tower.latitude - lat);
+            double dLon = Math.toRadians(tower.longitude - lon);
+            double a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+                    + Math.cos(Math.toRadians(lat)) * Math.cos(Math.toRadians(tower.latitude))
+                    * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+            double c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+            double dist = 6371 * c; // Distance in km
+
+            if (dist < minDistance) {
+                minDistance = dist;
+                nearestId = entry.getKey();
+            }
+        }
+        return nearestId + (minDistance < Double.MAX_VALUE ? String.format(Locale.US, " (%.2f km)", minDistance) : "");
+    }
+
     public boolean isLoaded() { return isLoaded; }
+
+    public java.util.Collection<LatLong> getAllTowerLocations() {
+        return cellTowerMap.values();
+    }
 }

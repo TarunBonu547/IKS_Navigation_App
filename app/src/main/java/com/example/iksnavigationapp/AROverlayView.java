@@ -70,6 +70,16 @@ public class AROverlayView extends View {
     private Paint crosshairPaint;
     private float cornerRadius = 40f;
 
+    private Paint dialPaint;
+    private Paint udayaPaint;
+
+    private Paint needlePaint;
+    private Paint northNeedlePaint;
+    private boolean isSolarLocked = false;
+    private float solarLockProgress = 0f;
+    private String currentLagna = "";
+    private float trueNorthOffset = 0f;
+
     private void init() {
         textPaint = new Paint();
         textPaint.setColor(Color.parseColor("#5D5D5D")); // Stone Inscription Color
@@ -92,18 +102,15 @@ public class AROverlayView extends View {
         crosshairPaint.setAntiAlias(true);
 
         altRoutePath = new Path();
-        Paint altPaint = new Paint(linePaint);
-        altPaint.setColor(Color.parseColor("#2F4F4F")); // Ink Charcoal
-        altPaint.setStrokeWidth(12);
-        altPaint.setAlpha(200);
 
         glowPaint = new Paint(linePaint);
-        glowPaint.setColor(Color.parseColor("#FFD700")); // Sacred Golden Glow
+        glowPaint.setColor(Color.parseColor("#FF9933")); // Saffron Glow
         glowPaint.setStrokeWidth(32);
         glowPaint.setAlpha(120);
+        glowPaint.setMaskFilter(new android.graphics.BlurMaskFilter(15, android.graphics.BlurMaskFilter.Blur.NORMAL));
 
         iksHudPaint = new Paint();
-        iksHudPaint.setColor(Color.parseColor("#FF8C00")); // Burnt Saffron
+        iksHudPaint.setColor(Color.parseColor("#FF9933")); // Neon Saffron
         iksHudPaint.setTextSize(60);
         iksHudPaint.setAntiAlias(true);
         iksHudPaint.setFakeBoldText(true);
@@ -122,7 +129,7 @@ public class AROverlayView extends View {
         whiteLinePaint.setAlpha(100);
 
         saffronPaint = new Paint();
-        saffronPaint.setColor(Color.parseColor("#FF8C00"));
+        saffronPaint.setColor(Color.parseColor("#FF9933")); // Neon Saffron
         saffronPaint.setStyle(Paint.Style.FILL);
         saffronPaint.setAntiAlias(true);
 
@@ -130,6 +137,30 @@ public class AROverlayView extends View {
         goldLinePaint.setColor(Color.parseColor("#FFD700"));
         goldLinePaint.setStrokeWidth(8);
         goldLinePaint.setAntiAlias(true);
+
+        dialPaint = new Paint();
+        dialPaint.setColor(Color.parseColor("#4DFFD700")); // Semi-transparent Gold
+        dialPaint.setStyle(Paint.Style.STROKE);
+        dialPaint.setStrokeWidth(4);
+        dialPaint.setAntiAlias(true);
+
+        udayaPaint = new Paint();
+        udayaPaint.setColor(Color.parseColor("#FF4500")); // Orange Red for Sunrise/East
+        udayaPaint.setTextSize(50);
+        udayaPaint.setAntiAlias(true);
+        udayaPaint.setFakeBoldText(true);
+        udayaPaint.setTypeface(android.graphics.Typeface.SERIF);
+
+        needlePaint = new Paint();
+        needlePaint.setColor(Color.WHITE);
+        needlePaint.setStrokeWidth(24);
+        needlePaint.setAntiAlias(true);
+        needlePaint.setStyle(Paint.Style.FILL_AND_STROKE);
+        needlePaint.setStrokeCap(Paint.Cap.ROUND);
+
+        northNeedlePaint = new Paint(needlePaint);
+        northNeedlePaint.setColor(Color.parseColor("#FF9933")); // Saffron for North
+        northNeedlePaint.setStrokeWidth(32);
 
         routePath = new Path();
     }
@@ -143,6 +174,31 @@ public class AROverlayView extends View {
     
     private float[] cachedMainBearings;
     private List<float[]> cachedAltBearings;
+
+    public void updatePosition(double lat, double lon) {
+        this.currentLat = lat;
+        this.currentLon = lon;
+        
+        // Refresh bearings for ground-matching AR markers
+        if (routePoints != null && cachedMainBearings != null) {
+            for (int i = 0; i < routePoints.size(); i++) {
+                cachedMainBearings[i] = (float) bearing(lat, lon, routePoints.getLat(i), routePoints.getLon(i));
+            }
+        }
+        
+        if (altRoutes != null && cachedAltBearings != null) {
+            for (int j = 0; j < altRoutes.size(); j++) {
+                PointList alt = altRoutes.get(j);
+                float[] b = cachedAltBearings.get(j);
+                if (b != null && b.length == alt.size()) {
+                    for (int i = 0; i < alt.size(); i++) {
+                        b[i] = (float) bearing(lat, lon, alt.getLat(i), alt.getLon(i));
+                    }
+                }
+            }
+        }
+        invalidate();
+    }
 
     public void setRoute(PointList main, List<PointList> alts, double lat, double lon) {
         this.routePoints = main;
@@ -195,6 +251,9 @@ public class AROverlayView extends View {
         // Draw Technical Crosshairs & Corner Borders
         drawTechnicalHUD(canvas, width, height);
 
+        // New: Siddhantic AR Overlay Components
+        drawSiddhanticOverlay(canvas, width, height);
+
         // 1. Vedic Star Map & Nakshatras
         drawStarMap(canvas, width, height);
 
@@ -218,6 +277,46 @@ public class AROverlayView extends View {
         }
 
         invalidate();
+    }
+
+    private void drawSiddhanticOverlay(Canvas canvas, int width, int height) {
+        float centerX = width / 2f;
+        float centerY = height / 2f;
+        float radius = Math.min(width, height) * 0.35f;
+
+        // Draw Rotating Circular Dial
+        canvas.save();
+        // The dial rotates counter-clockwise as the phone rotates clockwise
+        canvas.rotate(-azimuth, centerX, centerY);
+        
+        // Main Circle
+        canvas.drawCircle(centerX, centerY, radius, dialPaint);
+        canvas.drawCircle(centerX, centerY, radius + 10, dialPaint);
+
+        // Degree markers and Vedic labels
+        for (int i = 0; i < 360; i += 15) {
+            float angle = (float) Math.toRadians(i);
+            float startX = centerX + (float) Math.cos(angle) * radius;
+            float startY = centerY + (float) Math.sin(angle) * radius;
+            float stopX = centerX + (float) Math.cos(angle) * (radius - 20);
+            float stopY = centerY + (float) Math.sin(angle) * (radius - 20);
+            canvas.drawLine(startX, startY, stopX, stopY, dialPaint);
+            
+            if (i % 45 == 0) {
+                String label = VEDIC_DIRECTIONS[i / 45];
+                float textX = centerX + (float) Math.cos(angle) * (radius - 60);
+                float textY = centerY + (float) Math.sin(angle) * (radius - 60);
+                canvas.drawText(label.substring(0, 1), textX - 10, textY + 10, textPaint);
+            }
+        }
+        canvas.restore();
+
+        // Mark True East (Udaya) on the camera feed
+        float eastX = calculateX(90, width); // East is 90 degrees
+        if (eastX >= 0 && eastX <= width) {
+            canvas.drawLine(eastX, centerY - 100, eastX, centerY + 100, udayaPaint);
+            canvas.drawText("UDAYA (EAST)", eastX + 20, centerY, udayaPaint);
+        }
     }
 
     private void drawTechnicalHUD(Canvas canvas, int w, int h) {
@@ -317,21 +416,125 @@ public class AROverlayView extends View {
 
     private void drawSuryaSpashta(Canvas canvas, int width, int height) {
         SuryaSiddhantaCalc.SunPosition sun = SuryaSiddhantaCalc.getSunPosition(currentLat, currentLon);
-        float x = calculateX((float)sun.azimuth, width);
-        float y = (float)(height / 2 - Math.toRadians(sun.altitude) * height);
+        float sunX = calculateX((float)sun.azimuth, width);
+        float sunY = (float)(height / 2 - Math.toRadians(sun.altitude) * height);
         
-        if (x >= 0 && x <= width) {
+        float screenCenterX = width / 2f;
+        float screenCenterY = height / 2f;
+
+        // Check for Solar Lock (Within 5 degrees)
+        double dist = Math.sqrt(Math.pow(sunX - screenCenterX, 2) + Math.pow(sunY - screenCenterY, 2));
+        if (dist < 150) {
+            solarLockProgress += 0.02f;
+            if (solarLockProgress >= 1.0f) {
+                solarLockProgress = 1.0f;
+                if (!isSolarLocked) {
+                    isSolarLocked = true;
+                    currentLagna = SuryaSiddhantaCalc.getLagna(currentLat, currentLon);
+                    trueNorthOffset = azimuth; // Simplified lock
+                }
+            }
+        } else {
+            solarLockProgress = Math.max(0, solarLockProgress - 0.01f);
+        }
+
+        if (sunX >= 0 && sunX <= width) {
             // Bind Sun Position to Icon/Mandala
-            canvas.drawCircle(x, y, 40, saffronPaint);
+            canvas.drawCircle(sunX, sunY, 40, saffronPaint);
             saffronPaint.setStyle(Paint.Style.STROKE);
             saffronPaint.setStrokeWidth(5);
-            canvas.drawCircle(x, y, 55, saffronPaint);
+            canvas.drawCircle(sunX, sunY, 55 + (10 * (float)Math.sin(System.currentTimeMillis()/200.0)), saffronPaint);
             saffronPaint.setStyle(Paint.Style.FILL);
             
             // Text Label
             textPaint.setColor(Color.parseColor("#FFD700"));
-            canvas.drawText("Surya (Sun)", x + 60, y, textPaint);
+            canvas.drawText("Surya (Sun)", sunX + 60, sunY, textPaint);
+
+            if (solarLockProgress > 0) {
+                Paint lockPaint = new Paint(saffronPaint);
+                lockPaint.setStyle(Paint.Style.STROKE);
+                lockPaint.setStrokeWidth(10);
+                canvas.drawArc(sunX - 80, sunY - 80, sunX + 80, sunY + 80, -90, 360 * solarLockProgress, false, lockPaint);
+                
+                if (solarLockProgress < 1.0f) {
+                    textPaint.setTextAlign(Paint.Align.CENTER);
+                    canvas.drawText("LOCKING SOLAR ANCHOR", screenCenterX, screenCenterY + 200, textPaint);
+                    textPaint.setTextAlign(Paint.Align.LEFT);
+                }
+            }
         }
+
+        if (isSolarLocked) {
+            draw3DCompass(canvas, width, height);
+            drawCalibrationCard(canvas, width, height);
+        }
+    }
+
+    private void draw3DCompass(Canvas canvas, int width, int height) {
+        float centerX = width / 2f;
+        float centerY = height * 0.8f; // "Floor" of the camera view
+        float radius = 300f;
+
+        canvas.save();
+        canvas.translate(centerX, centerY);
+        canvas.rotate(-azimuth); // Align with real world North
+
+        // Draw Base Circle
+        canvas.drawCircle(0, 0, radius, dialPaint);
+
+        // Draw Needles
+        drawNeedle(canvas, 0, radius * 1.2f, "Uttara (N)", northNeedlePaint);   // North
+        drawNeedle(canvas, 90, radius, "Purva (E)", needlePaint);   // East
+        drawNeedle(canvas, 180, radius, "Dakshina (S)", needlePaint); // South
+        drawNeedle(canvas, 270, radius, "Paschima (W)", needlePaint); // West
+
+        canvas.restore();
+    }
+
+    private void drawNeedle(Canvas canvas, float angle, float length, String label, Paint paint) {
+        canvas.save();
+        canvas.rotate(angle);
+        
+        Path needlePath = new Path();
+        needlePath.moveTo(0, -length);
+        needlePath.lineTo(40, 0);
+        needlePath.lineTo(-40, 0);
+        needlePath.close();
+        
+        canvas.drawPath(needlePath, paint);
+        
+        // Glow effect
+        Paint compassGlow = new Paint(glowPaint);
+        compassGlow.setStrokeWidth(48);
+        compassGlow.setAlpha(200);
+        canvas.drawPath(needlePath, compassGlow);
+
+        textPaint.setColor(Color.WHITE);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        canvas.drawText(label, 0, -length - 20, textPaint);
+        canvas.restore();
+    }
+
+    private void drawCalibrationCard(Canvas canvas, int width, int height) {
+        float cardWidth = 700f;
+        float cardHeight = 250f;
+        float left = (width - cardWidth) / 2f;
+        float top = height - cardHeight - 100f;
+
+        Paint cardBg = new Paint();
+        cardBg.setColor(Color.parseColor("#CC000000")); // Glass-morphic dark
+        canvas.drawRoundRect(left, top, left + cardWidth, top + cardHeight, 30, 30, cardBg);
+
+        textPaint.setColor(Color.parseColor("#2ECC71")); // Success Green
+        textPaint.setTextSize(50);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        canvas.drawText("Solar Calibration Complete", width / 2f, top + 70, textPaint);
+
+        textPaint.setColor(Color.WHITE);
+        textPaint.setTextSize(40);
+        canvas.drawText("True North Offset: " + String.format(java.util.Locale.US, "%.2f", trueNorthOffset) + "°", width / 2f, top + 140, textPaint);
+        canvas.drawText("Lagna: " + currentLagna, width / 2f, top + 200, textPaint);
+        textPaint.setTextAlign(Paint.Align.LEFT);
     }
 
     private void drawUjjainMeridian(Canvas canvas, int width, int height) {
