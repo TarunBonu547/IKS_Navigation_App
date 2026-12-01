@@ -21,7 +21,13 @@ public class SensorHandler implements SensorEventListener {
     private final float ALPHA = 0.2f; // Smoothing constant (Low-Pass Filter)
     
     private long lastStepTimestamp = 0;
-    private static final long DEBOUNCE_MS = 450; 
+    private static final long DEBOUNCE_MS = 450;
+
+    // ── Sun-aligned heading calibration ──
+    private SolarHeadingCalibrator calibrator;
+    private boolean useFixedOffset = false;
+    private boolean calibrating = false;
+    private long calibrateEndTime = 0;
 
     public interface SensorCallback {
         void onStepDetected(float azimuth);
@@ -39,6 +45,21 @@ public class SensorHandler implements SensorEventListener {
         if (this.stepDetector == null) {
             Log.e("SENSOR_CHECK", "Hardware Step Detector NOT found!");
         }
+    }
+
+    public void setCalibrator(SolarHeadingCalibrator c) { this.calibrator = c; }
+    public void setUseFixedOffset(boolean b) { this.useFixedOffset = b; }
+    public void startCalibration(long durationMs) {
+        calibrating = true;
+        calibrator.begin();
+        calibrateEndTime = System.currentTimeMillis() + durationMs;
+    }
+    public boolean isCalibrating() { return calibrating; }
+
+    public SolarHeadingCalibrator.Outcome finishCalibration(long nowMs, double latDeg, double lonDeg) {
+        calibrating = false;
+        if (calibrator == null) return null;
+        return calibrator.finish(nowMs, latDeg, lonDeg);
     }
 
     public void start() {
@@ -69,6 +90,11 @@ public class SensorHandler implements SensorEventListener {
             float rawAzimuth = (float) Math.toDegrees(orientation[0]);
             rawAzimuth = (rawAzimuth + 360) % 360;
 
+            // --- Collect raw samples during sun-lock calibration ---
+            if (calibrating && calibrator != null && System.currentTimeMillis() < calibrateEndTime) {
+                calibrator.addSample(rawAzimuth);
+            }
+
             // --- LOW-PASS FILTER (Smoothing Algorithm) ---
             // Handle the 0/360 degree wrap-around discontinuity
             if (Math.abs(rawAzimuth - smoothedAzimuth) > 180) {
@@ -82,8 +108,16 @@ public class SensorHandler implements SensorEventListener {
             // Normalize back to 0-360 range
             smoothedAzimuth = (smoothedAzimuth + 360) % 360;
             
-            // --- APPLY SIDDHANTA TRUE NORTH OFFSET ---
-            float trueNorthAzimuth = (smoothedAzimuth + SiddhantaEngine.getTrueNorthOffset() + 360) % 360;
+            // --- APPLY HEADING OFFSET (calibrated or fixed 1.85 deg) ---
+            float corrected;
+            if (useFixedOffset) {
+                corrected = smoothedAzimuth + 1.85f;
+            } else if (calibrator != null) {
+                corrected = (float) calibrator.apply(smoothedAzimuth);
+            } else {
+                corrected = smoothedAzimuth;
+            }
+            float trueNorthAzimuth = (corrected + 360) % 360;
             currentAzimuth = trueNorthAzimuth;
 
             if (callback != null) {

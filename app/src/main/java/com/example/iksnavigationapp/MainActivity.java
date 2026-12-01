@@ -83,6 +83,8 @@ import org.oscim.backend.canvas.Paint;
 import org.mapsforge.map.android.graphics.AndroidGraphicFactory;
 
 import java.io.File;
+import java.io.FileWriter;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
@@ -125,9 +127,17 @@ public class MainActivity extends AppCompatActivity {
     private boolean isMetric = false;
     private int stepCount = 0;
 
+    // ── Sun-aligned heading calibration ──
+    private final SolarHeadingCalibrator calibrator = new SolarHeadingCalibrator();
+    private boolean useFixedOffset = false;      // toggle: fixed 1.85 deg vs calibrated
+    private boolean calibrating = false;
+    private long calibrateEndTime = 0;
+    private TextView tvCalibLabel;               // shows reason + offset
+
     private SensorManager sensorManager;
     private Sensor rotationSensor, stepDetectorSensor;
     private float currentBearing = 0f;
+    private float lastRawAzimuth = 0f;
     private BottomSheetBehavior<View> navigationSheetBehavior;
     private static final int COLOR_EMERALD = 0xFF2ECC71;
     private static final int COLOR_RUBY = 0xFFE74C3C;
@@ -793,6 +803,13 @@ public class MainActivity extends AppCompatActivity {
         binding.cardRouteSaffron.setOnClickListener(v -> focusRouteCard(binding.cardRouteSaffron));
         binding.cardRouteBlue.setOnClickListener(v -> focusRouteCard(binding.cardRouteBlue));
         binding.cardRouteGrey.setOnClickListener(v -> focusRouteCard(binding.cardRouteGrey));
+
+        binding.btnLockSun.setOnClickListener(v -> startSunLock());
+        binding.btnRecordHeading.setOnClickListener(v -> recordHeadingTest());
+        binding.cbFixedOffset.setOnCheckedChangeListener((button, checked) -> {
+            useFixedOffset = checked;
+            binding.tvCalibResult.setText("Offset mode: " + (checked ? "fixed 1.85°" : "calibrated"));
+        });
     }
 
     private void toggleArMode() {
@@ -931,9 +948,18 @@ public class MainActivity extends AppCompatActivity {
                 float[] orientation = new float[3];
                 SensorManager.getOrientation(rotationMatrix, orientation);
                 
-                currentBearing = (float) Math.toDegrees(orientation[0]);
-                currentBearing += SiddhantaEngine.getTrueNorthOffset();
-                if (currentBearing < 0) currentBearing += 360;
+                float rawAzimuth = (float) Math.toDegrees(orientation[0]);
+                rawAzimuth = (rawAzimuth + 360) % 360;
+                lastRawAzimuth = rawAzimuth;
+                if (calibrating && System.currentTimeMillis() < calibrateEndTime) {
+                    calibrator.addSample(rawAzimuth);
+                }
+                if (useFixedOffset) {
+                    currentBearing = rawAzimuth + 1.85f;
+                    if (currentBearing < 0) currentBearing += 360;
+                } else {
+                    currentBearing = (float) calibrator.apply(rawAzimuth);
+                }
                 
                 if (isNavigating && navPointer != null) {
                     navPointer.setRotation(currentBearing);
@@ -1031,6 +1057,85 @@ public class MainActivity extends AppCompatActivity {
     private void animateUIEntrance() {
         binding.glassHeader.setTranslationY(-300f);
         binding.glassHeader.animate().translationY(0).setDuration(1000).setStartDelay(500).start();
+    }
+
+    // ── Sun-lock calibration: 2-second raw-azimuth sample window ──
+    private void startSunLock() {
+        if (calibrating) {
+            Toast.makeText(this, "Already calibrating — hold steady on the Sun", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (startPoint == null) setStartPoint(CHARMINAR);
+        calibrating = true;
+        calibrator.begin();
+        calibrateEndTime = System.currentTimeMillis() + 2000;
+        binding.tvCalibResult.setText("Calibration: aim at Sun (2s)...");
+        Toast.makeText(this, "Lock on Sun — point phone at the Sun for 2 seconds", Toast.LENGTH_LONG).show();
+
+        animationHandler.postDelayed(() -> {
+            long now = System.currentTimeMillis();
+            double lat = startPoint != null ? startPoint.getLatitude() : CHARMINAR.getLatitude();
+            double lon = startPoint != null ? startPoint.getLongitude() : CHARMINAR.getLongitude();
+            SolarHeadingCalibrator.Outcome o = calibrator.finish(now, lat, lon);
+            calibrating = false;
+            if (o != null) {
+                binding.tvCalibResult.setText("Calibration: " + o.reason + " | offset="
+                        + String.format(Locale.US, "%.2f°", o.offsetDeg)
+                        + " | sunAz=" + String.format(Locale.US, "%.1f°", o.sunAzimuthDeg)
+                        + " | alt=" + String.format(Locale.US, "%.1f°", o.sunAltitudeDeg));
+                Toast.makeText(this, o.reason + " offset=" + String.format(Locale.US, "%.2f°", o.offsetDeg), Toast.LENGTH_LONG).show();
+                Log.d(TAG, "SunLock ok=" + o.ok + " reason=" + o.reason + " offset=" + o.offsetDeg
+                        + " sunAz=" + o.sunAzimuthDeg + " alt=" + o.sunAltitudeDeg + " spread=" + o.sampleSpreadDeg);
+            } else {
+                binding.tvCalibResult.setText("Calibration: cancelled");
+                Toast.makeText(this, "Calibration cancelled", Toast.LENGTH_SHORT).show();
+            }
+        }, 2000);
+    }
+
+    // ── Heading-test mode: append one CSV line to external files dir ──
+    private void recordHeadingTest() {
+        long now = System.currentTimeMillis();
+        double lat = startPoint != null ? startPoint.getLatitude() : CHARMINAR.getLatitude();
+        double lon = startPoint != null ? startPoint.getLongitude() : CHARMINAR.getLongitude();
+
+        SuryaSiddhantaSolar.Result sun = SuryaSiddhantaSolar.compute(now, lat, lon);
+        String method;
+        double offsetDeg;
+        if (useFixedOffset) {
+            method = "fixed185";
+            offsetDeg = 1.85;
+        } else if (calibrator.isValid(now)) {
+            method = "calibrated";
+            offsetDeg = calibrator.getOffsetDeg();
+        } else {
+            method = "raw";
+            offsetDeg = 0.0;
+        }
+        double correctedAz = (lastRawAzimuth + offsetDeg + 360) % 360;
+
+        String line = String.format(Locale.US, "%d,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.6f,%.6f",
+                now, method, lastRawAzimuth, correctedAz, sun.azimuthDeg, sun.altitudeDeg,
+                offsetDeg, lat, lon);
+
+        appendCsv(line);
+        Log.d("HEADING_TEST", line);
+        Toast.makeText(this, "Recorded: " + method + " az=" + String.format(Locale.US, "%.1f", correctedAz), Toast.LENGTH_SHORT).show();
+    }
+
+    private void appendCsv(String line) {
+        File dir = getExternalFilesDir(null);
+        if (dir == null) return;
+        File csv = new File(dir, "heading_test.csv");
+        boolean headerNeeded = !csv.exists() || csv.length() == 0;
+        try (FileWriter w = new FileWriter(csv, true)) {
+            if (headerNeeded) {
+                w.write("timestamp,method,raw_az,corrected_az,sun_az,sun_alt,offset,lat,lon\n");
+            }
+            w.write(line + "\n");
+        } catch (IOException e) {
+            Log.e(TAG, "CSV write failed", e);
+        }
     }
 
     private void startCamera() {

@@ -473,6 +473,35 @@
                         android:text="CHAYA: 1.2 SH"
                         android:textColor="#59636E"
                         android:textSize="12sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnLockSun"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="10dp"
+                        android:backgroundTint="#1A73E8"
+                        android:text="LOCK ON SUN"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp"
+                        app:cornerRadius="8dp" />
+
+                    <TextView
+                        android:id="@+id/tvCalibResult"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="Calibration: idle"
+                        android:textColor="#59636E"
+                        android:textSize="11sp" />
+
+                    <CheckBox
+                        android:id="@+id/cbFixedOffset"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="Use fixed 1.85° offset"
+                        android:textColor="#59636E"
+                        android:textSize="11sp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
@@ -586,6 +615,17 @@
                     android:text="IKS AR MODE"
                     android:textColor="#FFFFFF"
                     app:cornerRadius="16dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnRecordHeading"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:layout_marginTop="10dp"
+                    android:backgroundTint="#4CAF50"
+                    android:text="RECORD HEADING (CSV)"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp"
+                    app:cornerRadius="12dp" />
             </LinearLayout>
         </androidx.core.widget.NestedScrollView>
 
