@@ -17,3 +17,4 @@ offline-assets/
 *.map
 *.pbf
 __pycache__/
+analysis_out/

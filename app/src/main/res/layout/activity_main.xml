@@ -638,7 +638,7 @@
                     android:layout_height="52dp"
                     android:layout_marginTop="10dp"
                     android:backgroundTint="#2F80ED"
-                    android:text="RECORD DISTANCE TRIAL"
+                    android:text="@string/step_start"
                     android:textColor="#FFFFFF"
                     android:textSize="12sp"
                     app:cornerRadius="12dp" />

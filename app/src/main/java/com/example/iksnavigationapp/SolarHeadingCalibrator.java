@@ -4,9 +4,9 @@ package com.example.iksnavigationapp;
  * Sun-aligned heading calibration (replaces the hard-coded SiddhantaEngine offset).
  *
  * The user points the phone's rear camera at the Sun (or along a gnomon shadow) and taps
- * "Lock". While aiming, feed raw rotation-vector azimuths (device pointing direction,
- * BEFORE any offset) with addSample(). finish() compares the circular mean of those samples
- * with the Siddhantic solar azimuth and stores the difference as the heading offset.
+ * "Lock". While aiming, feed camera rotation matrices with addCameraSample(). finish()
+ * compares the circular mean of those camera azimuths with the Siddhantic solar azimuth
+ * and stores the difference as the heading offset.
  *
  * The offset absorbs magnetic declination AND local magnetic disturbance at the calibration
  * spot, so it is valid only nearby: re-calibrate after moving far, entering a building or
@@ -29,16 +29,62 @@ public class SolarHeadingCalibrator {
         }
     }
 
+    public static final class CameraAim {
+        public final double azimuthDeg;
+        public final double elevationDeg;
+
+        private CameraAim(double azimuthDeg, double elevationDeg) {
+            this.azimuthDeg = azimuthDeg;
+            this.elevationDeg = elevationDeg;
+        }
+    }
+
     private double sumSin, sumCos;
     private int n;
+    private double sumCameraElevation;
+    private int cameraSampleCount;
     private double offsetDeg = 0.0;
     private long calibratedAtMs = -1;
 
-    public void begin() { sumSin = 0; sumCos = 0; n = 0; }
+    public void begin() {
+        sumSin = 0;
+        sumCos = 0;
+        n = 0;
+        sumCameraElevation = 0;
+        cameraSampleCount = 0;
+    }
 
     public void addSample(double rawAzimuthDeg) {
         double r = Math.toRadians(rawAzimuthDeg);
         sumSin += Math.sin(r); sumCos += Math.cos(r); n++;
+    }
+
+    public CameraAim addCameraSample(float[] rotationMatrix) {
+        if (rotationMatrix == null || rotationMatrix.length < 9) {
+            throw new IllegalArgumentException("A 3x3 rotation matrix is required");
+        }
+        double azimuth = SuryaSiddhantaSolar.norm360(Math.toDegrees(
+                Math.atan2(-rotationMatrix[2], -rotationMatrix[5])));
+        double elevation = Math.toDegrees(Math.asin(-rotationMatrix[8]));
+        addSample(azimuth);
+        sumCameraElevation += elevation;
+        cameraSampleCount++;
+        return new CameraAim(azimuth, elevation);
+    }
+
+    public int getSampleCount() {
+        return n;
+    }
+
+    public double getSampleSpreadDeg() {
+        if (n == 0) return Double.NaN;
+        double resultant = Math.min(1.0, Math.hypot(sumSin, sumCos) / n);
+        return Math.toDegrees(Math.sqrt(Math.max(0,
+                -2 * Math.log(Math.max(resultant, 1e-9)))));
+    }
+
+    public double getMeanCameraElevationDeg() {
+        return cameraSampleCount == 0 ? Double.NaN : sumCameraElevation / cameraSampleCount;
     }
 
     public Outcome finish(long utcMillis, double latDeg, double lonDeg) {
@@ -47,14 +93,22 @@ public class SolarHeadingCalibrator {
         if (sun.altitudeDeg < MIN_ALT_DEG || sun.altitudeDeg > MAX_ALT_DEG)
             return new Outcome(false, "Sun altitude outside 10-60 deg", 0, sun.azimuthDeg, sun.altitudeDeg, 0);
         double meanAz = Math.toDegrees(Math.atan2(sumSin, sumCos));
-        double resultant = Math.hypot(sumSin, sumCos) / n;           // 1 = perfectly steady
-        double spread = Math.toDegrees(Math.sqrt(Math.max(0, -2 * Math.log(Math.max(resultant, 1e-9)))));
+        double spread = getSampleSpreadDeg();
         if (spread > 3.0)
             return new Outcome(false, "Aim not steady (spread " + Math.round(spread) + " deg)", 0,
                     sun.azimuthDeg, sun.altitudeDeg, spread);
+        if (cameraSampleCount > 0
+                && !cameraElevationMatchesSun(getMeanCameraElevationDeg(), sun.altitudeDeg)) {
+            return new Outcome(false, "Not aimed at the Sun (elevation mismatch)", 0,
+                    sun.azimuthDeg, sun.altitudeDeg, spread);
+        }
         offsetDeg = SuryaSiddhantaSolar.wrap180(sun.azimuthDeg - meanAz);
         calibratedAtMs = utcMillis;
         return new Outcome(true, "Locked", offsetDeg, sun.azimuthDeg, sun.altitudeDeg, spread);
+    }
+
+    static boolean cameraElevationMatchesSun(double cameraElevationDeg, double sunAltitudeDeg) {
+        return Math.abs(cameraElevationDeg - sunAltitudeDeg) <= 6.0;
     }
 
     public boolean isValid(long nowMs) { return calibratedAtMs >= 0 && nowMs - calibratedAtMs <= MAX_AGE_MS; }

@@ -1,8 +1,15 @@
 package com.example.iksnavigationapp;
 
-import android.content.Intent;
+import android.Manifest;
+import android.content.ContentUris;
+import android.content.ContentValues;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -21,6 +28,7 @@ import com.google.android.material.button.MaterialButton;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 
@@ -29,8 +37,7 @@ public class FeatureScreenFragment extends Fragment {
     private String screen = "";
     private TextView status;
     private TextView detail;
-    private ActivityResultLauncher<Intent> exportLauncher;
-    private String pendingExportFile;
+    private ActivityResultLauncher<String> exportPermissionLauncher;
 
     static FeatureScreenFragment newInstance(String screen) {
         FeatureScreenFragment fragment = new FeatureScreenFragment();
@@ -43,13 +50,11 @@ public class FeatureScreenFragment extends Fragment {
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        exportLauncher = registerForActivityResult(
-                new ActivityResultContracts.StartActivityForResult(), result -> {
-                    if (result.getResultCode() != android.app.Activity.RESULT_OK
-                            || result.getData() == null || result.getData().getData() == null) {
-                        return;
-                    }
-                    copyCsvToUri(result.getData().getData());
+        exportPermissionLauncher = registerForActivityResult(
+                new ActivityResultContracts.RequestPermission(), granted -> {
+                    if (granted) copyAllCsvsToDownloads();
+                    else Toast.makeText(requireContext(), R.string.data_export_failed,
+                            Toast.LENGTH_LONG).show();
                 });
     }
 
@@ -106,12 +111,12 @@ public class FeatureScreenFragment extends Fragment {
                         ? R.string.status_sensor_ready : R.string.status_sensor_missing);
                 detail.setText(host.getStepCounterSummary());
                 defaultAction.setVisibility(View.GONE);
-                addAction(content, host.isStepMonitoring() ? R.string.step_stop : R.string.step_start,
+                addAction(content, getStepActionLabel(host),
                         () -> {
                             host.toggleStepMonitoring();
                             refresh();
                         });
-                addAction(content, R.string.step_record_distance, host::recordDistanceTrialFromScreen);
+                addAction(content, R.string.step_calibrate_stride, host::startStrideCalibrationFromScreen);
                 break;
             case "siddhanta_tools":
                 title.setText(R.string.feature_tools_title);
@@ -130,9 +135,8 @@ public class FeatureScreenFragment extends Fragment {
                 status.setText(R.string.dashboard_data);
                 detail.setText(host.getCsvStatusSummary());
                 defaultAction.setVisibility(View.GONE);
-                addAction(content, R.string.data_export_heading, () -> exportCsv("heading_test.csv"));
-                addAction(content, R.string.data_export_distance, () -> exportCsv("distance_test.csv"));
-                addAction(content, R.string.data_export_setup, () -> exportCsv("setup_test.csv"));
+                addAction(content, R.string.clock_test_button, host::recordClockTestFromScreen);
+                addAction(content, R.string.data_export_logs, this::exportLogs);
                 break;
             case "settings":
                 title.setText(R.string.feature_settings_title);
@@ -185,8 +189,10 @@ public class FeatureScreenFragment extends Fragment {
                     ? R.string.status_sensor_ready : R.string.status_sensor_missing);
             LinearLayout content = getView().findViewById(R.id.featureContent);
             if (content.getChildCount() > 0 && content.getChildAt(0) instanceof MaterialButton) {
-                ((MaterialButton) content.getChildAt(0)).setText(host.isStepMonitoring()
-                        ? R.string.step_stop : R.string.step_start);
+                ((MaterialButton) content.getChildAt(0)).setText(getStepActionLabel(host));
+            }
+            if (content.getChildCount() > 1 && content.getChildAt(1) instanceof MaterialButton) {
+                content.getChildAt(1).setEnabled(!host.isStepMonitoring());
             }
         } else if ("experimental_data".equals(screen)) {
             detail.setText(host.getCsvStatusSummary());
@@ -200,6 +206,11 @@ public class FeatureScreenFragment extends Fragment {
     private void stopStepCounterIfNeeded() {
         if (!"step_counter".equals(screen) || !isAdded()) return;
         ((MainActivity) requireActivity()).stopStepMonitoringFromScreen();
+    }
+
+    private int getStepActionLabel(MainActivity host) {
+        if (!host.isStepMonitoring()) return R.string.step_start;
+        return host.isCalibratingStride() ? R.string.step_stop_stride : R.string.step_stop;
     }
 
     private String getUnitStatus(MainActivity host) {
@@ -222,43 +233,121 @@ public class FeatureScreenFragment extends Fragment {
         container.addView(button, params);
     }
 
-    private void exportCsv(String fileName) {
+    private void exportLogs() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+                && ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED) {
+            exportPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE);
+            return;
+        }
+        copyAllCsvsToDownloads();
+    }
+
+    private void copyAllCsvsToDownloads() {
         MainActivity host = (MainActivity) requireActivity();
-        File source = host.getCsvFile(fileName);
-        if (source == null || !source.isFile() || source.length() == 0) {
+        File[] csvFiles = host.getCsvFiles();
+        if (csvFiles == null) {
+            showExportFailure(new IOException("CSV directory is unavailable"));
+            return;
+        }
+        if (csvFiles.length == 0) {
             Toast.makeText(requireContext(), R.string.data_export_missing, Toast.LENGTH_SHORT).show();
             return;
         }
-        pendingExportFile = fileName;
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("text/csv");
-        intent.putExtra(Intent.EXTRA_TITLE, fileName);
-        exportLauncher.launch(intent);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                for (File source : csvFiles) copyCsvToMediaStore(source);
+            } else {
+                copyCsvsToLegacyDownloads(csvFiles);
+            }
+            android.util.Log.i("IKS_NAV", "Exported " + csvFiles.length
+                    + " CSV files to /sdcard/Download/iks_logs/");
+            Toast.makeText(requireContext(),
+                    getString(R.string.data_export_success_path, csvFiles.length),
+                    Toast.LENGTH_LONG).show();
+        } catch (IOException | SecurityException e) {
+            showExportFailure(e);
+        }
     }
 
-    private void copyCsvToUri(Uri destination) {
-        MainActivity host = (MainActivity) requireActivity();
-        File source = pendingExportFile == null ? null : host.getCsvFile(pendingExportFile);
-        if (source == null || !source.isFile()) {
-            Toast.makeText(requireContext(), R.string.data_export_failed, Toast.LENGTH_LONG).show();
-            return;
+    private void copyCsvToMediaStore(File source) throws IOException {
+        String relativePath = Environment.DIRECTORY_DOWNLOADS + "/iks_logs/";
+        Uri collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+        Uri destination = findExistingDownload(collection, source.getName(), relativePath);
+        boolean created = destination == null;
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, source.getName());
+        values.put(MediaStore.MediaColumns.MIME_TYPE, "text/csv");
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath);
+        values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        if (created) {
+            destination = requireContext().getContentResolver().insert(collection, values);
+            if (destination == null) throw new IOException("Could not create exported CSV");
+        } else if (requireContext().getContentResolver().update(destination, values, null, null) <= 0) {
+            throw new IOException("Could not prepare existing exported CSV");
         }
+
         try (FileInputStream input = new FileInputStream(source);
-             OutputStream output = requireContext().getContentResolver().openOutputStream(destination)) {
-            if (output == null) throw new IOException("Unable to open destination");
-            byte[] buffer = new byte[8192];
-            int count;
-            while ((count = input.read(buffer)) != -1) {
-                output.write(buffer, 0, count);
+             OutputStream output = requireContext().getContentResolver()
+                     .openOutputStream(destination, "wt")) {
+            if (output == null) throw new IOException("Could not open exported CSV");
+            copy(input, output);
+        } catch (IOException | SecurityException e) {
+            if (created) {
+                requireContext().getContentResolver().delete(destination, null, null);
+            } else {
+                ContentValues published = new ContentValues();
+                published.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                requireContext().getContentResolver().update(destination, published, null, null);
             }
-            Toast.makeText(requireContext(), R.string.data_export_success, Toast.LENGTH_SHORT).show();
-        } catch (IOException e) {
-            android.util.Log.e("Siddhantanav", "CSV export failed", e);
-            Toast.makeText(requireContext(), R.string.data_export_failed, Toast.LENGTH_LONG).show();
-        } finally {
-            pendingExportFile = null;
+            throw e;
         }
+
+        ContentValues published = new ContentValues();
+        published.put(MediaStore.MediaColumns.IS_PENDING, 0);
+        if (requireContext().getContentResolver().update(destination, published, null, null) <= 0) {
+            if (created) requireContext().getContentResolver().delete(destination, null, null);
+            throw new IOException("Could not publish exported CSV");
+        }
+    }
+
+    private Uri findExistingDownload(Uri collection, String fileName, String relativePath)
+            throws IOException {
+        String selection = MediaStore.MediaColumns.DISPLAY_NAME + "=? AND "
+                + MediaStore.MediaColumns.RELATIVE_PATH + "=?";
+        try (Cursor cursor = requireContext().getContentResolver().query(collection,
+                new String[]{MediaStore.MediaColumns._ID}, selection,
+                new String[]{fileName, relativePath}, null)) {
+            if (cursor == null) throw new IOException("Could not inspect existing exported CSVs");
+            if (!cursor.moveToFirst()) return null;
+            return ContentUris.withAppendedId(collection, cursor.getLong(0));
+        }
+    }
+
+    private void copyCsvsToLegacyDownloads(File[] sources) throws IOException {
+        File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+        File exportDirectory = new File(downloads, "iks_logs");
+        if (!exportDirectory.isDirectory() && !exportDirectory.mkdirs()) {
+            throw new IOException("Could not create " + exportDirectory);
+        }
+        for (File source : sources) {
+            File destination = new File(exportDirectory, source.getName());
+            try (FileInputStream input = new FileInputStream(source);
+                 FileOutputStream output = new FileOutputStream(destination, false)) {
+                copy(input, output);
+            }
+        }
+    }
+
+    private void copy(FileInputStream input, OutputStream output) throws IOException {
+        byte[] buffer = new byte[8192];
+        int count;
+        while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+    }
+
+    private void showExportFailure(Exception error) {
+        android.util.Log.e("IKS_NAV", "CSV export failed", error);
+        Toast.makeText(requireContext(), R.string.data_export_failed, Toast.LENGTH_LONG).show();
     }
 
     private int dp(int value) {

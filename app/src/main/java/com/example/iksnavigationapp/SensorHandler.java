@@ -26,8 +26,6 @@ public class SensorHandler implements SensorEventListener {
     // ── Sun-aligned heading calibration ──
     private SolarHeadingCalibrator calibrator;
     private boolean useFixedOffset = false;
-    private boolean calibrating = false;
-    private long calibrateEndTime = 0;
 
     public interface SensorCallback {
         void onStepDetected(float azimuth);
@@ -49,18 +47,6 @@ public class SensorHandler implements SensorEventListener {
 
     public void setCalibrator(SolarHeadingCalibrator c) { this.calibrator = c; }
     public void setUseFixedOffset(boolean b) { this.useFixedOffset = b; }
-    public void startCalibration(long durationMs) {
-        calibrating = true;
-        calibrator.begin();
-        calibrateEndTime = System.currentTimeMillis() + durationMs;
-    }
-    public boolean isCalibrating() { return calibrating; }
-
-    public SolarHeadingCalibrator.Outcome finishCalibration(long nowMs, double latDeg, double lonDeg) {
-        calibrating = false;
-        if (calibrator == null) return null;
-        return calibrator.finish(nowMs, latDeg, lonDeg);
-    }
 
     public void start() {
         if (stepDetector != null) {
@@ -89,11 +75,6 @@ public class SensorHandler implements SensorEventListener {
             
             float rawAzimuth = (float) Math.toDegrees(orientation[0]);
             rawAzimuth = (rawAzimuth + 360) % 360;
-
-            // --- Collect raw samples during sun-lock calibration ---
-            if (calibrating && calibrator != null && System.currentTimeMillis() < calibrateEndTime) {
-                calibrator.addSample(rawAzimuth);
-            }
 
             // --- LOW-PASS FILTER (Smoothing Algorithm) ---
             // Handle the 0/360 degree wrap-around discontinuity

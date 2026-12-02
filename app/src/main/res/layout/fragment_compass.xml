@@ -97,6 +97,16 @@
                     android:fontFamily="monospace"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tvCompassHeadingMethods"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:fontFamily="monospace"
+                    android:lineSpacingExtra="4dp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
@@ -157,5 +167,16 @@
             app:icon="@drawable/ic_nav_sun"
             app:iconTint="@color/accent_gold"
             app:strokeColor="@color/divider" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnRecordHeadingTest"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="10dp"
+            android:backgroundTint="@color/accent_gold"
+            android:text="@string/heading_test_record"
+            android:textColor="@color/app_bg"
+            android:textStyle="bold"
+            app:cornerRadius="14dp" />
     </LinearLayout>
 </ScrollView>

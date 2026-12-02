@@ -33,6 +33,7 @@ import android.widget.ArrayAdapter;
 import android.widget.AutoCompleteTextView;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -132,9 +133,23 @@ public class MainActivity extends AppCompatActivity {
     private boolean isMetric = false;
     private boolean stepMonitoring = false;
     private int stepCount = 0;
+    private int distanceTestSteps = 0;
+    private boolean calibratingStride = false;
+    private double pendingStrideCalibrationDistanceM = 0;
+    private float savedCalibratedStrideM = 0;
+    private double lastTrialStrideM = Double.NaN;
+    private double lastTrialEstimatedDistanceM = Double.NaN;
     private int selectedRouteIndex = 0;
     private boolean hasHeadingReading = false;
     private boolean plannerSelectionPending = false;
+    private static final String HEADING_TEST_PREFERENCES = "heading_test_preferences";
+    private static final String HEADING_TEST_HEADER = "timestamp,trial_id,route_id,true_bearing,raw_az,fixed185_az,calibrated_az,sun_az,sun_alt,offset,lock_ok,lat,lon,selected_method";
+    private static final String LEGACY_HEADING_TEST_HEADER = "timestamp,method,raw_az,corrected_az,sun_az,sun_alt,offset,lat,lon";
+    private static final String DISTANCE_TEST_PREFERENCES = "distance_test_preferences";
+    private static final String CLOCK_TEST_HEADER = "timestamp,clock_error_min,offset_deg,sun_az,sun_alt";
+    private static final String SETUP_TEST_HEADER = "timestamp,device_model,android_version,app_version,placement,site,notes";
+    private boolean setupPromptAttempted;
+    private boolean setupDialogShowing;
 
     // ── Sun-aligned heading calibration ──
     private final SolarHeadingCalibrator calibrator = new SolarHeadingCalibrator();
@@ -146,8 +161,8 @@ public class MainActivity extends AppCompatActivity {
     private SolarHeadingCalibrator.Outcome calibrationOutcome;
     private boolean synchronizingHeadingControl;
     private TextView tvCalibLabel;               // shows reason + offset
-    private double sumCameraElev = 0;            // mean camera elevation over lock window
-    private int cameraSampleCount = 0;
+    private double latestCameraAzimuth = Double.NaN;
+    private double latestCameraElevation = Double.NaN;
 
     private SensorManager sensorManager;
     private Sensor rotationSensor, stepDetectorSensor;
@@ -176,6 +191,7 @@ public class MainActivity extends AppCompatActivity {
         AndroidGraphicFactory.createInstance(getApplication());
         binding = ActivityMainBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        migrateLegacyHeadingCsv();
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.glassHeader, (v, insets) -> {
             Insets systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
@@ -190,6 +206,8 @@ public class MainActivity extends AppCompatActivity {
         stepDetectorSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR);
         isMetric = getSharedPreferences("siddhantanav_preferences", MODE_PRIVATE)
                 .getBoolean("metric_units", true);
+        savedCalibratedStrideM = getSharedPreferences(DISTANCE_TEST_PREFERENCES, MODE_PRIVATE)
+                .getFloat("calibrated_stride_m", 0);
 
         initMap();
 
@@ -226,9 +244,12 @@ public class MainActivity extends AppCompatActivity {
                 new androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
                 isGranted -> {
                     if (isGranted) startStepMonitoring();
-                    else Toast.makeText(this,
-                            "Activity recognition permission is required for step counting.",
-                            Toast.LENGTH_LONG).show();
+                    else {
+                        calibratingStride = false;
+                        pendingStrideCalibrationDistanceM = 0;
+                        Toast.makeText(this, "Activity recognition permission is required for step counting.",
+                                Toast.LENGTH_LONG).show();
+                    }
                     refreshFeatureScreen();
                 });
 
@@ -589,6 +610,34 @@ public class MainActivity extends AppCompatActivity {
                 : getString(R.string.compass_raw_heading_unavailable);
     }
 
+    String getHeadingTestSummary() {
+        long now = System.currentTimeMillis();
+        String raw = hasHeadingReading
+                ? String.format(Locale.US, "%.1f°", lastRawAzimuth) : "—";
+        String fixed = hasHeadingReading
+                ? String.format(Locale.US, "%.1f°", wrapAzimuth(lastRawAzimuth + 1.85)) : "—";
+        String calibrated = hasHeadingReading && calibrator.isValid(now)
+                ? String.format(Locale.US, "%.1f°", calibrator.apply(lastRawAzimuth)) : "—";
+        String lockAge;
+        if (calibrationCompletedAtMs < 0) {
+            lockAge = getString(R.string.heading_test_lock_never);
+        } else {
+            long ageMs = Math.max(0, now - calibrationCompletedAtMs);
+            lockAge = String.format(Locale.US, "%d min %02d sec",
+                    ageMs / 60000, (ageMs % 60000) / 1000);
+        }
+        String summary = getString(R.string.heading_test_live_summary, raw, fixed, calibrated, lockAge);
+        if (isHeadingLockExpired()) {
+            summary += "\n" + getString(R.string.heading_test_lock_warning);
+        }
+        return summary;
+    }
+
+    boolean isHeadingLockExpired() {
+        return calibrationCompletedAtMs >= 0
+                && System.currentTimeMillis() - calibrationCompletedAtMs > SolarHeadingCalibrator.MAX_AGE_MS;
+    }
+
     String getHeadingModeLabel() {
         if (headingMode == HeadingMode.FIXED_185) {
             return getString(R.string.compass_mode_fixed_label);
@@ -649,12 +698,25 @@ public class MainActivity extends AppCompatActivity {
     }
 
     String getCalibrationResultLabel() {
-        if (calibrating) return getString(R.string.sun_calibrating);
+        if (calibrating) {
+            SuryaSiddhantaSolar.Result sun = getCurrentSolarPosition();
+            double spread = calibrator.getSampleSpreadDeg();
+            String cameraAzimuth = Double.isNaN(latestCameraAzimuth)
+                    ? "—" : String.format(Locale.US, "%.1f°", latestCameraAzimuth);
+            String cameraElevation = Double.isNaN(latestCameraElevation)
+                    ? "—" : String.format(Locale.US, "%.1f°", latestCameraElevation);
+            String sampleSpread = Double.isNaN(spread)
+                    ? "—" : String.format(Locale.US, "%.2f°", spread);
+            return getString(R.string.sun_calibrating_live, cameraAzimuth, cameraElevation,
+                    sun.azimuthDeg, sun.altitudeDeg, calibrationSampleCount, sampleSpread);
+        }
         if (calibrationOutcome != null) {
-            return getString(R.string.sun_calibration_result, calibrationOutcome.reason);
+            return getString(R.string.sun_calibration_result_spread,
+                    calibrationOutcome.reason, calibrationOutcome.sampleSpreadDeg);
         }
         if (calibrator.isValid(System.currentTimeMillis())) {
-            return getString(R.string.sun_calibration_result, "Locked");
+            return getString(R.string.sun_calibration_result_spread, "Locked",
+                    calibrator.getSampleSpreadDeg());
         }
         return getString(R.string.sun_idle);
     }
@@ -710,12 +772,6 @@ public class MainActivity extends AppCompatActivity {
             return (float) calibrator.apply(rawAzimuth);
         }
         return rawAzimuth;
-    }
-
-    private String getEffectiveHeadingMethod(long now) {
-        if (headingMode == HeadingMode.FIXED_185) return "fixed185";
-        if (headingMode == HeadingMode.SUN_CALIBRATED && calibrator.isValid(now)) return "calibrated";
-        return "raw";
     }
 
     void refreshDashboardState() {
@@ -826,22 +882,20 @@ public class MainActivity extends AppCompatActivity {
                     binding.initProgressBar.setProgress(progress);
                     binding.tvInitStatus.setText(stage + ": " + progress + "%");
                 }),
-                () -> {
+                () -> runOnUiThread(() -> {
                     isInitialized = true;
                     Log.d(TAG, "GraphHopper engine ready; isReady=" + routingManager.isReady());
                     refreshDashboardState();
                     refreshRoutePlannerScreen();
-                    runOnUiThread(() -> {
-                        binding.locatingOverlay.setVisibility(View.GONE);
-                        Toast.makeText(this, "Navigation Ready", Toast.LENGTH_SHORT).show();
-                        if (startPoint != null && endPoint != null) {
-                            Log.d(TAG, "Both points set after engine ready; starting route calc: start=("
-                                    + startPoint.getLatitude() + "," + startPoint.getLongitude() + ") end=("
-                                    + endPoint.getLatitude() + "," + endPoint.getLongitude() + ")");
-                            calcThreePaths();
-                        }
-                    });
-                },
+                    binding.locatingOverlay.setVisibility(View.GONE);
+                    Toast.makeText(this, "Navigation Ready", Toast.LENGTH_SHORT).show();
+                    if (startPoint != null && endPoint != null) {
+                        Log.d(TAG, "Both points set after engine ready; starting route calc: start=("
+                                + startPoint.getLatitude() + "," + startPoint.getLongitude() + ") end=("
+                                + endPoint.getLatitude() + "," + endPoint.getLongitude() + ")");
+                        calcThreePaths();
+                    }
+                }),
                 () -> runOnUiThread(() -> {
                     binding.locatingOverlay.setVisibility(View.GONE);
                     Toast.makeText(this, "Engine Load Failed.", Toast.LENGTH_LONG).show();
@@ -1388,7 +1442,7 @@ public class MainActivity extends AppCompatActivity {
 
         binding.btnLockSun.setOnClickListener(v -> startSunLock());
         binding.btnRecordHeading.setOnClickListener(v -> recordHeadingTest());
-        binding.btnRecordDistance.setOnClickListener(v -> recordDistanceTrial());
+        binding.btnRecordDistance.setOnClickListener(v -> toggleStepMonitoring());
         binding.btnRecordSetup.setOnClickListener(v -> recordSetupDetails());
         binding.cbFixedOffset.setOnCheckedChangeListener((button, checked) -> {
             if (synchronizingHeadingControl) return;
@@ -1555,30 +1609,31 @@ public class MainActivity extends AppCompatActivity {
                 lastRawAzimuth = rawAzimuth;
                 hasHeadingReading = true;
 
-                // Rear-camera azimuth for sun-lock samples ONLY (upright phone).
-                // Walking heading and CSV raw_az keep the default flat-phone azimuth.
+                // Rear-camera aim is derived centrally; walking heading remains flat-phone azimuth.
                 if (calibrating && System.currentTimeMillis() < calibrateEndTime) {
-                    // Direct computation from rotationMatrix R (row-major, device->world,
-                    // world = East, North, Up): heading of -Z (back camera), elevation above horizon.
-                    float cameraAzimuth = (float) ((Math.toDegrees(Math.atan2(-rotationMatrix[2], -rotationMatrix[5])) + 360) % 360);
-                    float cameraElevation = (float) Math.toDegrees(Math.asin(-rotationMatrix[8]));
-                    calibrator.addSample(cameraAzimuth);
-                    sumCameraElev += cameraElevation;
-                    cameraSampleCount++;
-                    calibrationSampleCount = cameraSampleCount;
+                    SolarHeadingCalibrator.CameraAim aim = calibrator.addCameraSample(rotationMatrix);
+                    latestCameraAzimuth = aim.azimuthDeg;
+                    latestCameraElevation = aim.elevationDeg;
+                    calibrationSampleCount = calibrator.getSampleCount();
 
                     // Live sun position while aiming
                     long now = System.currentTimeMillis();
                     double calLat = startPoint != null ? startPoint.getLatitude() : CHARMINAR.getLatitude();
                     double calLon = startPoint != null ? startPoint.getLongitude() : CHARMINAR.getLongitude();
                     SuryaSiddhantaSolar.Result sun = SuryaSiddhantaSolar.compute(now, calLat, calLon);
-                    runOnUiThread(() -> binding.tvCalibResult.setText("Aiming at Sun: cam az/elev="
-                            + String.format(Locale.US, "%.1f°/%.1f°", cameraAzimuth, cameraElevation)
-                            + " | sun az/alt=" + String.format(Locale.US, "%.1f°/%.1f°", sun.azimuthDeg, sun.altitudeDeg)));
-                    Log.d("IKS_NAV", "sunLock cameraAz=" + String.format(Locale.US, "%.2f", cameraAzimuth)
-                            + " cameraElev=" + String.format(Locale.US, "%.2f", cameraElevation)
+                    double spread = calibrator.getSampleSpreadDeg();
+                    runOnUiThread(() -> binding.tvCalibResult.setText(
+                            getString(R.string.sun_calibrating_live,
+                                    String.format(Locale.US, "%.1f°", aim.azimuthDeg),
+                                    String.format(Locale.US, "%.1f°", aim.elevationDeg),
+                                    sun.azimuthDeg, sun.altitudeDeg, calibrationSampleCount,
+                                    String.format(Locale.US, "%.2f°", spread))));
+                    Log.d("IKS_NAV", "sunLock cameraAz=" + String.format(Locale.US, "%.2f", aim.azimuthDeg)
+                            + " cameraElev=" + String.format(Locale.US, "%.2f", aim.elevationDeg)
                             + " sunAz=" + String.format(Locale.US, "%.2f", sun.azimuthDeg)
-                            + " sunAlt=" + String.format(Locale.US, "%.2f", sun.altitudeDeg));
+                            + " sunAlt=" + String.format(Locale.US, "%.2f", sun.altitudeDeg)
+                            + " samples=" + calibrationSampleCount
+                            + " spread=" + String.format(Locale.US, "%.2f", spread));
                 }
                 currentBearing = applySelectedHeading(rawAzimuth, System.currentTimeMillis());
                 
@@ -1601,9 +1656,12 @@ public class MainActivity extends AppCompatActivity {
     };
 
     private void handleStep() {
+        if (stepMonitoring) {
+            distanceTestSteps++;
+            runOnUiThread(this::refreshFeatureScreen);
+        }
         if (isNavigationPaused) return;
         stepCount++;
-        recordStepTest();
         runOnUiThread(() -> binding.tvHoloSteps.setText("STEPS: " + stepCount));
         refreshLiveNavigationScreen();
         refreshFeatureScreen();
@@ -1645,10 +1703,70 @@ public class MainActivity extends AppCompatActivity {
 
     void toggleStepMonitoring() {
         if (stepMonitoring) {
+            boolean wasStrideCalibration = calibratingStride;
+            double knownDistanceM = pendingStrideCalibrationDistanceM;
             stopStepMonitoring();
+            if (wasStrideCalibration) {
+                finishStrideCalibration(knownDistanceM);
+            } else {
+                recordDistanceTrial();
+            }
+            return;
+        }
+        calibratingStride = false;
+        pendingStrideCalibrationDistanceM = 0;
+        requestStepMonitoring();
+    }
+
+    boolean isCalibratingStride() {
+        return calibratingStride;
+    }
+
+    void startStrideCalibrationFromScreen() {
+        if (stepMonitoring) {
+            Toast.makeText(this, R.string.stride_calibration_stop_first, Toast.LENGTH_SHORT).show();
             return;
         }
         if (stepDetectorSensor == null) {
+            Toast.makeText(this, "This device has no step-detector sensor.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        EditText knownDistance = new EditText(this);
+        knownDistance.setHint(R.string.stride_calibration_known_distance);
+        knownDistance.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.stride_calibration_title)
+                .setView(knownDistance)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.stride_calibration_begin, null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
+                    String text = knownDistance.getText().toString().trim();
+                    double distance;
+                    try {
+                        distance = Double.parseDouble(text);
+                    } catch (NumberFormatException e) {
+                        knownDistance.setError(getString(R.string.distance_trial_invalid_distance));
+                        return;
+                    }
+                    if (Double.isNaN(distance) || Double.isInfinite(distance) || distance <= 0) {
+                        knownDistance.setError(getString(R.string.distance_trial_invalid_distance));
+                        return;
+                    }
+                    calibratingStride = true;
+                    pendingStrideCalibrationDistanceM = distance;
+                    requestStepMonitoring();
+                    dialog.dismiss();
+                }));
+        dialog.show();
+    }
+
+    private void requestStepMonitoring() {
+        if (stepDetectorSensor == null) {
+            calibratingStride = false;
+            pendingStrideCalibrationDistanceM = 0;
             Toast.makeText(this, "This device has no step-detector sensor.", Toast.LENGTH_LONG).show();
             return;
         }
@@ -1663,31 +1781,84 @@ public class MainActivity extends AppCompatActivity {
 
     private void startStepMonitoring() {
         if (stepDetectorSensor == null || stepMonitoring) return;
+        distanceTestSteps = 0;
         sensorManager.registerListener(sensorListener, stepDetectorSensor, SensorManager.SENSOR_DELAY_UI);
         stepMonitoring = true;
+        refreshDistanceTestButton();
         refreshFeatureScreen();
     }
 
     private void stopStepMonitoring() {
         if (!stepMonitoring) return;
-        sensorManager.unregisterListener(sensorListener, stepDetectorSensor);
+        if (!isNavigating) {
+            sensorManager.unregisterListener(sensorListener, stepDetectorSensor);
+        }
         stepMonitoring = false;
+        refreshDistanceTestButton();
         refreshFeatureScreen();
+    }
+
+    private void refreshDistanceTestButton() {
+        if (binding == null) return;
+        int label = !stepMonitoring ? R.string.step_start
+                : calibratingStride ? R.string.step_stop_stride : R.string.step_stop;
+        binding.btnRecordDistance.setText(label);
     }
 
     void stopStepMonitoringFromScreen() {
         stopStepMonitoring();
+        if (calibratingStride) {
+            calibratingStride = false;
+            pendingStrideCalibrationDistanceM = 0;
+            refreshDistanceTestButton();
+        }
     }
 
     String getStepCounterSummary() {
         String sensor = hasStepDetector() ? "Hardware step detector available" : "No hardware step detector";
-        String monitoring = stepMonitoring ? "Counting is active" : "Counting is stopped";
-        return sensor + "\nSteps recorded this app session: " + stepCount
-                + "\n" + monitoring + "\nDistance requires a measured stride in a distance trial.";
+        String monitoring = stepMonitoring
+                ? (calibratingStride ? "Stride calibration is active" : "Distance test is active")
+                : "Counting is stopped";
+        String savedStride = savedCalibratedStrideM > 0
+                ? String.format(Locale.US, "%.3f m", savedCalibratedStrideM) : "not calibrated";
+        String estimate = savedCalibratedStrideM > 0
+                ? String.format(Locale.US, "%.2f m", distanceTestSteps * savedCalibratedStrideM)
+                : "unavailable — calibrate stride first";
+        String lastStride = Double.isNaN(lastTrialStrideM)
+                ? "not recorded" : String.format(Locale.US, "%.3f m", lastTrialStrideM);
+        String lastEstimate = Double.isNaN(lastTrialEstimatedDistanceM)
+                ? "not available" : String.format(Locale.US, "%.2f m", lastTrialEstimatedDistanceM);
+        return getString(R.string.distance_test_summary, sensor, monitoring, distanceTestSteps,
+                savedStride, estimate, lastStride, lastEstimate);
     }
 
-    void recordDistanceTrialFromScreen() {
-        recordDistanceTrial();
+    private void finishStrideCalibration(double knownDistanceM) {
+        calibratingStride = false;
+        pendingStrideCalibrationDistanceM = 0;
+        if (distanceTestSteps <= 0) {
+            Toast.makeText(this, R.string.stride_calibration_no_steps, Toast.LENGTH_LONG).show();
+            refreshFeatureScreen();
+            return;
+        }
+        float strideM = (float) (knownDistanceM / distanceTestSteps);
+        if (Float.isNaN(strideM) || Float.isInfinite(strideM) || strideM <= 0) {
+            Log.e("IKS_NAV", "Stride calibration produced an invalid stride length");
+            Toast.makeText(this, R.string.stride_calibration_save_failed, Toast.LENGTH_LONG).show();
+            refreshFeatureScreen();
+            return;
+        }
+        boolean saved = getSharedPreferences(DISTANCE_TEST_PREFERENCES, MODE_PRIVATE).edit()
+                .putFloat("calibrated_stride_m", strideM)
+                .commit();
+        if (saved) {
+            savedCalibratedStrideM = strideM;
+            Log.i("IKS_NAV", "Saved calibrated stride: " + strideM + " m from " + distanceTestSteps + " steps");
+            Toast.makeText(this, getString(R.string.stride_calibration_saved, strideM), Toast.LENGTH_LONG).show();
+        } else {
+            Log.e("IKS_NAV", "Could not persist calibrated stride");
+            Toast.makeText(this, R.string.stride_calibration_save_failed, Toast.LENGTH_LONG).show();
+        }
+        refreshFeatureScreen();
     }
 
     void recordHeadingTestFromScreen() {
@@ -1696,6 +1867,10 @@ public class MainActivity extends AppCompatActivity {
 
     void recordSetupDetailsFromScreen() {
         recordSetupDetails();
+    }
+
+    void recordClockTestFromScreen() {
+        recordClockTest();
     }
 
     void setMetricUnits(boolean metric) {
@@ -1728,6 +1903,7 @@ public class MainActivity extends AppCompatActivity {
     String getCsvStatusSummary() {
         return getCsvFileStatus("heading_test.csv") + "\n"
                 + getCsvFileStatus("distance_test.csv") + "\n"
+                + getCsvFileStatus("clock_test.csv") + "\n"
                 + getCsvFileStatus("setup_test.csv")
                 + "\n\nFiles remain in app-specific storage; exporting makes a copy.";
     }
@@ -1750,6 +1926,18 @@ public class MainActivity extends AppCompatActivity {
     File getCsvFile(String fileName) {
         File directory = getExternalFilesDir(null);
         return directory == null ? null : new File(directory, fileName);
+    }
+
+    File[] getCsvFiles() {
+        File directory = getExternalFilesDir(null);
+        if (directory == null) return null;
+        File[] csvFiles = directory.listFiles((dir, name) ->
+                name.toLowerCase(Locale.ROOT).endsWith(".csv") && new File(dir, name).isFile());
+        if (csvFiles != null) {
+            java.util.Arrays.sort(csvFiles, (left, right) ->
+                    left.getName().compareToIgnoreCase(right.getName()));
+        }
+        return csvFiles;
     }
 
     String getDeviceAndVersionSummary() {
@@ -1868,7 +2056,7 @@ public class MainActivity extends AppCompatActivity {
         binding.glassHeader.animate().translationY(0).setDuration(1000).setStartDelay(500).start();
     }
 
-    // ── Sun-lock calibration: 2-second raw-azimuth sample window ──
+    // ── Sun-lock calibration: 2-second camera-aim sample window ──
     private void startSunLock() {
         if (calibrating) {
             Toast.makeText(this, "Already calibrating — hold steady on the Sun", Toast.LENGTH_SHORT).show();
@@ -1878,9 +2066,9 @@ public class MainActivity extends AppCompatActivity {
         if (startPoint == null) setStartPoint(CHARMINAR);
         calibrating = true;
         calibrator.begin();
-        sumCameraElev = 0;
-        cameraSampleCount = 0;
         calibrationSampleCount = 0;
+        latestCameraAzimuth = Double.NaN;
+        latestCameraElevation = Double.NaN;
         calibrationOutcome = null;
         calibrateEndTime = System.currentTimeMillis() + 2000;
         binding.tvCalibResult.setText("Calibration: aim at Sun (2s)...");
@@ -1893,14 +2081,8 @@ public class MainActivity extends AppCompatActivity {
             double lon = startPoint != null ? startPoint.getLongitude() : CHARMINAR.getLongitude();
             SolarHeadingCalibrator.Outcome o = calibrator.finish(now, lat, lon);
             calibrating = false;
-            double meanCameraElev = cameraSampleCount > 0 ? sumCameraElev / cameraSampleCount : 0;
-            calibrationSampleCount = cameraSampleCount;
-            // Elevation sanity check: camera must be pointed at the Sun's altitude
-            if (o != null && o.ok && Math.abs(meanCameraElev - o.sunAltitudeDeg) > 6.0) {
-                o = new SolarHeadingCalibrator.Outcome(false,
-                        "Not aimed at the Sun (elevation mismatch)", 0,
-                        o.sunAzimuthDeg, o.sunAltitudeDeg, o.sampleSpreadDeg);
-            }
+            calibrationSampleCount = calibrator.getSampleCount();
+            double meanCameraElev = calibrator.getMeanCameraElevationDeg();
             if (o != null) {
                 calibrationOutcome = o;
                 if (o.ok) {
@@ -1919,116 +2101,377 @@ public class MainActivity extends AppCompatActivity {
                 binding.tvCalibResult.setText("Calibration: cancelled");
                 Toast.makeText(this, "Calibration cancelled", Toast.LENGTH_SHORT).show();
             }
-            sumCameraElev = 0;
-            cameraSampleCount = 0;
             refreshCompassAndCalibrationScreens();
         }, 2000);
     }
 
-    // ── Heading-test mode: append one CSV line to external files dir ──
+    // ── Heading-test mode: one tap records all heading methods from one sensor sample ──
     private void recordHeadingTest() {
-        long now = System.currentTimeMillis();
-        double lat = startPoint != null ? startPoint.getLatitude() : CHARMINAR.getLatitude();
-        double lon = startPoint != null ? startPoint.getLongitude() : CHARMINAR.getLongitude();
+        if (!hasHeadingReading) {
+            Toast.makeText(this, R.string.heading_test_wait_for_sensor, Toast.LENGTH_SHORT).show();
+            return;
+        }
 
-        SuryaSiddhantaSolar.Result sun = SuryaSiddhantaSolar.compute(now, lat, lon);
-        String method = getEffectiveHeadingMethod(now);
-        double offsetDeg = "fixed185".equals(method) ? 1.85
-                : "calibrated".equals(method) ? calibrator.getOffsetDeg() : 0.0;
-        double correctedAz = (lastRawAzimuth + offsetDeg + 360) % 360;
+        android.content.SharedPreferences preferences =
+                getSharedPreferences(HEADING_TEST_PREFERENCES, MODE_PRIVATE);
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        int padding = (int) (16 * getResources().getDisplayMetrics().density);
+        form.setPadding(padding, padding / 2, padding, 0);
 
-        String line = String.format(Locale.US, "%d,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.6f,%.6f",
-                now, method, lastRawAzimuth, correctedAz, sun.azimuthDeg, sun.altitudeDeg,
-                offsetDeg, lat, lon);
+        EditText trialId = new EditText(this);
+        trialId.setHint(R.string.heading_test_trial_id);
+        trialId.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        long nextTrialId = preferences.getLong("next_trial_id", 1L);
+        trialId.setText(Long.toString(nextTrialId));
 
-        appendCsv(line);
-        Log.d("HEADING_TEST", line);
-        Toast.makeText(this, "Recorded: " + method + " az=" + String.format(Locale.US, "%.1f", correctedAz), Toast.LENGTH_SHORT).show();
-    }
+        EditText routeId = new EditText(this);
+        routeId.setHint(R.string.heading_test_route_id);
+        routeId.setSingleLine(true);
+        routeId.setText(preferences.getString("last_route_id", ""));
 
-    private void recordStepTest() {
-        long now = System.currentTimeMillis();
-        double lat = startPoint != null ? startPoint.getLatitude() : CHARMINAR.getLatitude();
-        double lon = startPoint != null ? startPoint.getLongitude() : CHARMINAR.getLongitude();
+        EditText trueBearing = new EditText(this);
+        trueBearing.setHint(R.string.heading_test_true_bearing);
+        trueBearing.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        trueBearing.setText(preferences.getString("last_true_bearing", ""));
 
-        SuryaSiddhantaSolar.Result sun = SuryaSiddhantaSolar.compute(now, lat, lon);
-        String method = getEffectiveHeadingMethod(now);
-        double offsetDeg = "fixed185".equals(method) ? 1.85
-                : "calibrated".equals(method) ? calibrator.getOffsetDeg() : 0.0;
-        double correctedAz = (lastRawAzimuth + offsetDeg + 360) % 360;
+        form.addView(trialId);
+        form.addView(routeId);
+        form.addView(trueBearing);
 
-        String line = String.format(Locale.US, "%d,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.6f,%.6f",
-                now, method, lastRawAzimuth, correctedAz, sun.azimuthDeg, sun.altitudeDeg,
-                offsetDeg, lat, lon);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.heading_test_dialog_title)
+                .setView(form)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.heading_test_record, null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
+                    String trialText = trialId.getText().toString().trim();
+                    String routeText = routeId.getText().toString().trim();
+                    String bearingText = trueBearing.getText().toString().trim();
+                    if (trialText.isEmpty()) {
+                        trialId.setError(getString(R.string.heading_test_invalid_trial));
+                        return;
+                    }
+                    if (routeText.isEmpty()) {
+                        routeId.setError(getString(R.string.heading_test_route_required));
+                        return;
+                    }
+                    if (bearingText.isEmpty()) {
+                        trueBearing.setError(getString(R.string.heading_test_bearing_required));
+                        return;
+                    }
 
-        appendCsv(line);
-        Log.d("STEP_TEST", line);
+                    long trialNumber;
+                    try {
+                        trialNumber = Long.parseLong(trialText);
+                    } catch (NumberFormatException e) {
+                        trialId.setError(getString(R.string.heading_test_invalid_trial));
+                        return;
+                    }
+                    double bearing;
+                    try {
+                        bearing = Double.parseDouble(bearingText);
+                    } catch (NumberFormatException e) {
+                        trueBearing.setError(getString(R.string.heading_test_invalid_bearing));
+                        return;
+                    }
+                    if (trialNumber < 1 || trialNumber == Long.MAX_VALUE) {
+                        trialId.setError(getString(R.string.heading_test_invalid_trial));
+                        return;
+                    }
+                    if (Double.isNaN(bearing) || Double.isInfinite(bearing)
+                            || bearing < 0 || bearing > 360) {
+                        trueBearing.setError(getString(R.string.heading_test_invalid_bearing));
+                        return;
+                    }
+                    if (!hasHeadingReading) {
+                        Toast.makeText(this, R.string.heading_test_wait_for_sensor, Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    long now = System.currentTimeMillis();
+                    float rawAzimuth = lastRawAzimuth;
+                    double fixedAzimuth = wrapAzimuth(rawAzimuth + 1.85);
+                    boolean lockOk = calibrator.isValid(now);
+                    String calibratedAzimuth = lockOk
+                            ? String.format(Locale.US, "%.3f", calibrator.apply(rawAzimuth)) : "";
+                    String offset = lockOk
+                            ? String.format(Locale.US, "%.3f", calibrator.getOffsetDeg()) : "";
+                    double lat = startPoint != null ? startPoint.getLatitude() : CHARMINAR.getLatitude();
+                    double lon = startPoint != null ? startPoint.getLongitude() : CHARMINAR.getLongitude();
+                    SuryaSiddhantaSolar.Result sun = SuryaSiddhantaSolar.compute(now, lat, lon);
+                    String line = String.format(Locale.US,
+                            "%d,%d,%s,%.3f,%.3f,%.3f,%s,%.3f,%.3f,%s,%d,%.6f,%.6f,%s",
+                            now, trialNumber, escapeCsv(routeText), bearing, rawAzimuth, fixedAzimuth,
+                            calibratedAzimuth, sun.azimuthDeg, sun.altitudeDeg, offset,
+                            lockOk ? 1 : 0, lat, lon, headingMode.name());
+                    if (appendNamedCsv("heading_test.csv", HEADING_TEST_HEADER + "\n", line)) {
+                        boolean preferencesSaved = preferences.edit()
+                                .putLong("next_trial_id", trialNumber + 1)
+                                .putString("last_route_id", routeText)
+                                .putString("last_true_bearing", bearingText)
+                                .commit();
+                        Log.d("IKS_NAV", "Heading trial recorded: trial_id=" + trialNumber
+                                + " lock_ok=" + (lockOk ? 1 : 0));
+                        Toast.makeText(this, preferencesSaved
+                                ? R.string.heading_test_recorded
+                                : R.string.heading_test_preferences_save_failed, Toast.LENGTH_LONG).show();
+                        if (!preferencesSaved) {
+                            Log.e("IKS_NAV", "Heading row was written, but trial fields could not be saved");
+                        }
+                        dialog.dismiss();
+                    }
+                }));
+        dialog.show();
     }
 
     private void recordDistanceTrial() {
-        android.widget.LinearLayout form = new android.widget.LinearLayout(this);
-        form.setOrientation(android.widget.LinearLayout.VERTICAL);
-        int pad = (int) (16 * getResources().getDisplayMetrics().density);
-        form.setPadding(pad, pad / 2, pad, 0);
+        if (stepMonitoring) {
+            Toast.makeText(this, R.string.distance_trial_stop_first, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (distanceTestSteps <= 0) {
+            Toast.makeText(this, R.string.distance_trial_no_steps, Toast.LENGTH_LONG).show();
+            return;
+        }
 
-        EditText routeLength = new EditText(this);
-        routeLength.setHint("True route length (m)");
-        routeLength.setText("100");
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        int padding = (int) (16 * getResources().getDisplayMetrics().density);
+        form.setPadding(padding, padding / 2, padding, 0);
+
+        EditText routeId = new EditText(this);
+        routeId.setHint(R.string.distance_trial_route_id);
+        routeId.setSingleLine(true);
         EditText trueDistance = new EditText(this);
-        trueDistance.setHint("Measured true distance (m)");
-        trueDistance.setText("100");
+        trueDistance.setHint(R.string.distance_trial_true_distance);
+        trueDistance.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
         EditText endError = new EditText(this);
-        endError.setHint("End-point error (m)");
-        EditText stride = new EditText(this);
-        stride.setHint("Stride length (m)");
-
-        form.addView(routeLength);
+        endError.setHint(R.string.distance_trial_end_error);
+        endError.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        form.addView(routeId);
         form.addView(trueDistance);
         form.addView(endError);
-        form.addView(stride);
 
-        new AlertDialog.Builder(this)
-                .setTitle("Distance trial")
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.distance_trial_dialog_title)
+                .setMessage(getString(R.string.distance_trial_steps, distanceTestSteps))
                 .setView(form)
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Record", (dialog, which) -> {
-                    try {
-                        double route = Double.parseDouble(routeLength.getText().toString());
-                        double measured = Double.parseDouble(trueDistance.getText().toString());
-                        double error = Double.parseDouble(endError.getText().toString());
-                        double strideLength = Double.parseDouble(stride.getText().toString());
-                        String line = String.format(Locale.US,
-                                "%d,%.3f,%.3f,%d,%.3f,%.3f",
-                                System.currentTimeMillis(), route, measured, stepCount,
-                                error, strideLength);
-                        appendNamedCsv("distance_test.csv",
-                                "timestamp,route_length_m,true_distance_m,steps,end_point_error_m,stride_m\n",
-                                line);
-                        Log.d("DISTANCE_TEST", line);
-                        Toast.makeText(this, "Distance trial recorded", Toast.LENGTH_SHORT).show();
-                    } catch (NumberFormatException e) {
-                        Toast.makeText(this, "Enter valid numeric values", Toast.LENGTH_SHORT).show();
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.distance_trial_record, null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
+                    String route = routeId.getText().toString().trim();
+                    String distanceText = trueDistance.getText().toString().trim();
+                    String errorText = endError.getText().toString().trim();
+                    if (route.isEmpty()) {
+                        routeId.setError(getString(R.string.distance_trial_route_required));
+                        return;
                     }
-                })
-                .show();
+                    double measuredDistance;
+                    try {
+                        measuredDistance = Double.parseDouble(distanceText);
+                    } catch (NumberFormatException e) {
+                        trueDistance.setError(getString(R.string.distance_trial_invalid_distance));
+                        return;
+                    }
+                    if (Double.isNaN(measuredDistance) || Double.isInfinite(measuredDistance)
+                            || measuredDistance <= 0) {
+                        trueDistance.setError(getString(R.string.distance_trial_invalid_distance));
+                        return;
+                    }
+                    double error;
+                    try {
+                        error = Double.parseDouble(errorText);
+                    } catch (NumberFormatException e) {
+                        endError.setError(getString(R.string.distance_trial_invalid_error));
+                        return;
+                    }
+                    if (Double.isNaN(error) || Double.isInfinite(error) || error < 0) {
+                        endError.setError(getString(R.string.distance_trial_invalid_error));
+                        return;
+                    }
+
+                    int steps = distanceTestSteps;
+                    double strideM = measuredDistance / steps;
+                    String estimatedDistance = savedCalibratedStrideM > 0
+                            ? String.format(Locale.US, "%.3f", steps * savedCalibratedStrideM) : "";
+                    android.content.SharedPreferences preferences =
+                            getSharedPreferences(DISTANCE_TEST_PREFERENCES, MODE_PRIVATE);
+                    long trialId = preferences.getLong("next_trial_id", 1L);
+                    if (trialId < 1 || trialId == Long.MAX_VALUE) {
+                        Log.e("IKS_NAV", "Invalid next distance-test trial ID: " + trialId);
+                        Toast.makeText(this, R.string.distance_trial_id_error, Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    String line = String.format(Locale.US,
+                            "%d,%d,%s,%d,%.3f,%.3f,%.3f,%s",
+                            System.currentTimeMillis(), trialId, escapeCsv(route), steps,
+                            measuredDistance, error, strideM, estimatedDistance);
+                    if (appendNamedCsv("distance_test.csv",
+                            "timestamp,trial_id,route_id,steps,true_distance_m,end_error_m,stride_m,est_distance_m\n",
+                            line)) {
+                        lastTrialStrideM = strideM;
+                        lastTrialEstimatedDistanceM = savedCalibratedStrideM > 0
+                                ? steps * savedCalibratedStrideM : Double.NaN;
+                        boolean saved = preferences.edit().putLong("next_trial_id", trialId + 1).commit();
+                        Log.d("IKS_NAV", "Distance trial recorded: trial_id=" + trialId
+                                + " steps=" + steps + " stride_m=" + strideM);
+                        refreshFeatureScreen();
+                        Toast.makeText(this, saved
+                                ? R.string.distance_trial_recorded
+                                : R.string.distance_trial_id_save_failed, Toast.LENGTH_LONG).show();
+                        if (!saved) {
+                            Log.e("IKS_NAV", "Distance row was written, but next trial ID could not be saved");
+                        }
+                        dialog.dismiss();
+                    }
+                }));
+        dialog.show();
     }
 
     private void recordSetupDetails() {
-        String line = String.format(Locale.US,
-                "%d,%s,%s,%s,%s,%s,%s",
-                System.currentTimeMillis(),
-                escapeCsv(Build.MODEL),
-                escapeCsv(Build.VERSION.RELEASE),
-                "placement_not_recorded",
-                "stride_not_recorded",
-                "Hyderabad",
-                "weather_not_recorded");
-        appendNamedCsv("setup_test.csv",
-                "timestamp,phone_model,android_version,placement,stride_m,site,weather\n",
-                line);
-        refreshFeatureScreen();
-        Log.d("SETUP_TEST", line);
-        Toast.makeText(this, "Device setup recorded; fill placement/stride/weather on device", Toast.LENGTH_LONG).show();
+        if (setupDialogShowing) return;
+        if (hasSetupTestRecord()) {
+            Toast.makeText(this, R.string.setup_test_already_recorded, Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        setupDialogShowing = true;
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        int padding = (int) (16 * getResources().getDisplayMetrics().density);
+        form.setPadding(padding, padding / 2, padding, 0);
+        EditText placement = new EditText(this);
+        placement.setHint(R.string.setup_test_placement);
+        placement.setSingleLine(true);
+        EditText site = new EditText(this);
+        site.setHint(R.string.setup_test_site);
+        site.setSingleLine(true);
+        EditText notes = new EditText(this);
+        notes.setHint(R.string.setup_test_notes);
+        notes.setMinLines(2);
+        notes.setGravity(android.view.Gravity.TOP);
+        form.addView(placement);
+        form.addView(site);
+        form.addView(notes);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.setup_test_dialog_title)
+                .setMessage(R.string.setup_test_dialog_message)
+                .setView(form)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.setup_test_save, null)
+                .create();
+        dialog.setOnDismissListener(ignored -> setupDialogShowing = false);
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
+                    String placementValue = placement.getText().toString().trim();
+                    String siteValue = site.getText().toString().trim();
+                    String notesValue = notes.getText().toString().trim();
+                    if (placementValue.isEmpty()) {
+                        placement.setError(getString(R.string.setup_test_placement_required));
+                        return;
+                    }
+                    if (siteValue.isEmpty()) {
+                        site.setError(getString(R.string.setup_test_site_required));
+                        return;
+                    }
+
+                    String appVersion;
+                    try {
+                        appVersion = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                    } catch (PackageManager.NameNotFoundException e) {
+                        Log.e("IKS_NAV", "Could not read app version for setup log", e);
+                        Toast.makeText(this, R.string.setup_test_version_unavailable, Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    if (appVersion == null || appVersion.trim().isEmpty()) {
+                        Log.e("IKS_NAV", "Package has no app version name");
+                        Toast.makeText(this, R.string.setup_test_version_unavailable, Toast.LENGTH_LONG).show();
+                        return;
+                    }
+
+                    String line = String.format(Locale.US, "%d,%s,%s,%s,%s,%s,%s",
+                            System.currentTimeMillis(), escapeCsv(Build.MODEL),
+                            escapeCsv(Build.VERSION.RELEASE), escapeCsv(appVersion),
+                            escapeCsv(placementValue), escapeCsv(siteValue), escapeCsv(notesValue));
+                    if (appendNamedCsv("setup_test.csv", SETUP_TEST_HEADER + "\n", line)) {
+                        Log.i("IKS_NAV", "First-launch setup record written");
+                        Toast.makeText(this, R.string.setup_test_recorded, Toast.LENGTH_LONG).show();
+                        refreshFeatureScreen();
+                        dialog.dismiss();
+                    }
+                }));
+        dialog.show();
+    }
+
+    private boolean hasSetupTestRecord() {
+        File file = getCsvFile("setup_test.csv");
+        if (file == null || !file.isFile() || file.length() == 0) return false;
+        try (java.io.BufferedReader reader =
+                     new java.io.BufferedReader(new java.io.FileReader(file))) {
+            String header = reader.readLine();
+            String record = reader.readLine();
+            return SETUP_TEST_HEADER.equals(header) && record != null;
+        } catch (IOException e) {
+            Log.e("IKS_NAV", "Could not check whether setup was already recorded", e);
+        }
+        return false;
+    }
+
+    private void promptSetupDetailsIfNeeded() {
+        if (setupPromptAttempted) return;
+        setupPromptAttempted = true;
+        if (!hasSetupTestRecord()) recordSetupDetails();
+    }
+
+    private void recordClockTest() {
+        EditText clockError = new EditText(this);
+        clockError.setHint(R.string.clock_test_error_hint);
+        clockError.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.clock_test_dialog_title)
+                .setView(clockError)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.clock_test_record, null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
+                    int errorMinutes;
+                    try {
+                        errorMinutes = Integer.parseInt(clockError.getText().toString().trim());
+                    } catch (NumberFormatException e) {
+                        clockError.setError(getString(R.string.clock_test_error_invalid));
+                        return;
+                    }
+                    if (errorMinutes != 0 && errorMinutes != 3) {
+                        clockError.setError(getString(R.string.clock_test_error_invalid));
+                        return;
+                    }
+
+                    long now = System.currentTimeMillis();
+                    boolean lockOk = calibrator.isValid(now);
+                    String offset = lockOk
+                            ? String.format(Locale.US, "%.3f", calibrator.getOffsetDeg()) : "";
+                    double[] coordinates = getCalibrationCoordinates();
+                    SuryaSiddhantaSolar.Result sun =
+                            SuryaSiddhantaSolar.compute(now, coordinates[0], coordinates[1]);
+                    String line = String.format(Locale.US, "%d,%d,%s,%.3f,%.3f",
+                            now, errorMinutes, offset, sun.azimuthDeg, sun.altitudeDeg);
+                    if (appendNamedCsv("clock_test.csv", CLOCK_TEST_HEADER + "\n", line)) {
+                        Log.d("IKS_NAV", "Clock test recorded: clock_error_min=" + errorMinutes
+                                + " lock_ok=" + (lockOk ? 1 : 0));
+                        Toast.makeText(this, R.string.clock_test_recorded, Toast.LENGTH_SHORT).show();
+                        dialog.dismiss();
+                    }
+                }));
+        dialog.show();
     }
 
     private String escapeCsv(String value) {
@@ -2036,16 +2479,76 @@ public class MainActivity extends AppCompatActivity {
         return "\"" + value.replace("\"", "\"\"") + "\"";
     }
 
-    private void appendCsv(String line) {
-        appendNamedCsv("heading_test.csv",
-                "timestamp,method,raw_az,corrected_az,sun_az,sun_alt,offset,lat,lon\n",
-                line);
+    private boolean migrateLegacyHeadingCsv() {
+        File current = getCsvFile("heading_test.csv");
+        if (current == null) {
+            Log.e("IKS_NAV", "Cannot access app-specific files directory for heading CSV migration");
+            return false;
+        }
+        if (!current.isFile()) return true;
+
+        try (java.io.BufferedReader reader =
+                     new java.io.BufferedReader(new java.io.FileReader(current))) {
+            String header = reader.readLine();
+            if (header != null && header.startsWith(
+                    "timestamp,trial_id,route_id,true_bearing,raw_az,fixed185_az,calibrated_az")) {
+                return true;
+            }
+            if (!LEGACY_HEADING_TEST_HEADER.equals(header)) {
+                Log.e("IKS_NAV", "Unrecognized heading_test.csv header; leaving file unchanged");
+                Toast.makeText(this, R.string.heading_test_migration_failed, Toast.LENGTH_LONG).show();
+                return false;
+            }
+        } catch (IOException e) {
+            Log.e("IKS_NAV", "Could not inspect legacy heading CSV", e);
+            return false;
+        }
+
+        File legacy = getCsvFile("heading_test_old.csv");
+        if (legacy == null || legacy.exists()) {
+            Log.e("IKS_NAV", "Cannot migrate heading_test.csv because heading_test_old.csv already exists");
+            Toast.makeText(this, R.string.heading_test_migration_failed, Toast.LENGTH_LONG).show();
+            return false;
+        }
+        if (!current.renameTo(legacy)) {
+            Log.e("IKS_NAV", "Could not rename heading_test.csv to heading_test_old.csv");
+            Toast.makeText(this, R.string.heading_test_migration_failed, Toast.LENGTH_LONG).show();
+            return false;
+        }
+        Log.i("IKS_NAV", "Moved legacy heading_test.csv to heading_test_old.csv");
+        return true;
     }
 
-    private void appendNamedCsv(String fileName, String header, String line) {
+    private double wrapAzimuth(double azimuth) {
+        return ((azimuth % 360.0) + 360.0) % 360.0;
+    }
+
+    private boolean appendNamedCsv(String fileName, String header, String line) {
         File dir = getExternalFilesDir(null);
-        if (dir == null) return;
+        if (dir == null) {
+            Log.e("IKS_NAV", "CSV write failed: app-specific files directory unavailable for " + fileName);
+            Toast.makeText(this, R.string.csv_write_failed, Toast.LENGTH_LONG).show();
+            return false;
+        }
         File csv = new File(dir, fileName);
+        if (csv.isFile() && csv.length() > 0) {
+            try (java.io.BufferedReader reader =
+                         new java.io.BufferedReader(new java.io.FileReader(csv))) {
+                String existingHeader = reader.readLine();
+                String expectedHeader = header.endsWith("\n")
+                        ? header.substring(0, header.length() - 1) : header;
+                boolean matches = expectedHeader.equals(existingHeader);
+                if (!matches) {
+                    Log.e("IKS_NAV", "Refusing to append to " + fileName + " with an unexpected header");
+                    Toast.makeText(this, R.string.csv_schema_mismatch, Toast.LENGTH_LONG).show();
+                    return false;
+                }
+            } catch (IOException e) {
+                Log.e("IKS_NAV", "Could not validate " + fileName + " before append", e);
+                Toast.makeText(this, R.string.csv_write_failed, Toast.LENGTH_LONG).show();
+                return false;
+            }
+        }
         boolean headerNeeded = !csv.exists() || csv.length() == 0;
         try (FileWriter w = new FileWriter(csv, true)) {
             if (headerNeeded) {
@@ -2053,8 +2556,11 @@ public class MainActivity extends AppCompatActivity {
             }
             w.write(line + "\n");
             refreshFeatureScreen();
+            return true;
         } catch (IOException e) {
-            Log.e(TAG, "CSV write failed", e);
+            Log.e("IKS_NAV", "CSV write failed for " + fileName, e);
+            Toast.makeText(this, R.string.csv_write_failed, Toast.LENGTH_LONG).show();
+            return false;
         }
     }
 
@@ -2267,7 +2773,14 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    @Override protected void onResume() { super.onResume(); if (binding.mapView != null) binding.mapView.onResume(); }
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (binding.mapView != null) binding.mapView.onResume();
+        if (!setupPromptAttempted) {
+            binding.getRoot().post(this::promptSetupDetailsIfNeeded);
+        }
+    }
     @Override protected void onPause() { super.onPause(); if (binding.mapView != null) binding.mapView.onPause(); }
     @Override protected void onDestroy() {
         super.onDestroy();

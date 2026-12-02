@@ -1,6 +1,8 @@
 package com.example.iksnavigationapp;
 
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -8,11 +10,20 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 
 import com.google.android.material.button.MaterialButtonToggleGroup;
 
 public class CompassFragment extends Fragment {
+    private final Handler headingRefreshHandler = new Handler(Looper.getMainLooper());
+    private final Runnable headingRefresh = new Runnable() {
+        @Override
+        public void run() {
+            refreshHeading();
+            headingRefreshHandler.postDelayed(this, 1000);
+        }
+    };
 
     @Nullable
     @Override
@@ -39,6 +50,8 @@ public class CompassFragment extends Fragment {
         });
         view.findViewById(R.id.btnCompassSunCalibration)
                 .setOnClickListener(v -> host.showFeatureScreen("sun_calibration"));
+        view.findViewById(R.id.btnRecordHeadingTest)
+                .setOnClickListener(v -> host.recordHeadingTestFromScreen());
         refreshHeading();
     }
 
@@ -47,10 +60,12 @@ public class CompassFragment extends Fragment {
         super.onResume();
         ((MainActivity) requireActivity()).startCompassMonitoring();
         refreshHeading();
+        startHeadingRefresh();
     }
 
     @Override
     public void onPause() {
+        headingRefreshHandler.removeCallbacks(headingRefresh);
         ((MainActivity) requireActivity()).stopCompassMonitoring();
         super.onPause();
     }
@@ -59,10 +74,14 @@ public class CompassFragment extends Fragment {
     public void onHiddenChanged(boolean hidden) {
         super.onHiddenChanged(hidden);
         MainActivity host = (MainActivity) requireActivity();
-        if (hidden) host.stopCompassMonitoring();
+        if (hidden) {
+            headingRefreshHandler.removeCallbacks(headingRefresh);
+            host.stopCompassMonitoring();
+        }
         else {
             host.startCompassMonitoring();
             refreshHeading();
+            startHeadingRefresh();
         }
     }
 
@@ -76,6 +95,10 @@ public class CompassFragment extends Fragment {
                 .setText(host.getLiveHeadingLabel());
         ((TextView) getView().findViewById(R.id.tvCompassRawHeading))
                 .setText(host.getRawHeadingLabel());
+        TextView headingMethods = getView().findViewById(R.id.tvCompassHeadingMethods);
+        headingMethods.setText(host.getHeadingTestSummary());
+        headingMethods.setTextColor(ContextCompat.getColor(requireContext(),
+                host.isHeadingLockExpired() ? R.color.status_warning : R.color.text_secondary));
         ((TextView) getView().findViewById(R.id.tvCompassDirection))
                 .setText(host.getHeadingModeLabel());
         ((TextView) getView().findViewById(R.id.tvCompassSensorStatus))
@@ -83,6 +106,11 @@ public class CompassFragment extends Fragment {
                         ? R.string.compass_sensor_ready : R.string.compass_sensor_missing);
         ((MaterialButtonToggleGroup) getView().findViewById(R.id.groupHeadingMode))
                 .check(buttonForMode(host.getHeadingMode()));
+    }
+
+    private void startHeadingRefresh() {
+        headingRefreshHandler.removeCallbacks(headingRefresh);
+        headingRefreshHandler.post(headingRefresh);
     }
 
     private int buttonForMode(MainActivity.HeadingMode mode) {
