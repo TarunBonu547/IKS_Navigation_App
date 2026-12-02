@@ -1,0 +1,181 @@
+ Siddhantanav: Task Plan, Tuesday 1 to Friday 4 December
+ 2026
+ Goal: submit a corrected paper by Friday that matches what the app really does, with measured field results. Tick each
+ box as you finish it.
+
+
+ 1. Where we are now
+ Done                                                          Still to do
+ Paper rewritten to match the code                             Make the project build (missing vtm_* folders,
+ (Siddhantanav_Revised_Paper.docx)                             SiddhantaCalculator class, hyderabad.map)
+ Response to reviewers drafted                                 Integrate the two Java classes and the Lock-on-Sun button
+ Siddhantic solar engine + Sun calibration Java written (not   Field tests (heading error, distance error)
+ compile-tested)                                               Fill paper tables IV-V and yellow placeholders
+ Siddhantic vs NOAA comparison computed (mean 0.42             Re-insert screenshots, verify refs [10], [15], [16]
+ deg, 95th pct 0.83 deg)                                       Final proofread and submission
+ PC set up: JDK 21, Android SDK, Gradle; phone shows as
+ 'device' in adb
+
+
+ 2. Day-by-day plan
+ Tuesday 1 Dec (today): get the app running
+ [ ] Search your ORIGINAL project copy / backups for: SiddhantaCalculator.java, vtm_sources, vtm_android_sources,
+ vtm_themes_sources, hyderabad.map, any GraphHopper graph folder.
+ [ ] Run Prompt 1 (section 6) with your agent until the app launches on the phone.
+ [ ] Copy hyderabad.map to the phone (adb push) and confirm the map shows.
+ [ ] Confirm step counting works: walk 20 steps, check the step count shown.
+ [ ] Commit to Git so you can roll back.
+
+ Tuesday evening: Sun lock and logging
+ [ ] Run Prompt 2 (section 7): copy the two Java files, add the Lock on Sun button, add CSV logging, add the unit test.
+ [ ] Unit test: Hyderabad 2026-12-01T03:00Z gives azimuth about 125.2 deg, altitude about 24.3 deg.
+ [ ] Do a quick outdoor test before sunset if the Sun is still above 10 deg: lock on the Sun and check the app shows
+ 'Locked' and a sensible offset.
+ [ ] Write down the stride length you will use (walk 20 m, count steps, divide) and decide the phone placement (hand or
+ pocket) - keep it the same all week.
+
+ Wednesday 2 Dec: field tests (this is the key day)
+ Sun must be 10 to 60 deg high. In Hyderabad this month the Sun peaks near 49 deg, so any time between about 8:30
+ am and 4:30 pm works. Avoid the first and last hour of daylight.
+ [ ] Test A - heading error. Choose a straight path (50 m or more) and measure its true bearing from the map. Walk it 10
+ times for EACH method: (1) raw rotation vector, (2) fixed +1.85 deg offset, (3) Sun-calibrated, (4) gyro-only if time
+ allows. Re-lock on the Sun before each Sun-calibrated block.
+ [ ] Test B - distance error. Walk a measured 100 m route 10 times and a 300 m route 5 times. Record: steps counted,
+ true distance, end-point error in metres.
+ [ ] Test C - sensitivity (quick): lock on the Sun once with the phone clock deliberately 3 minutes off and note the offset
+ change.
+ [ ] Use a second phone for at least Test A if you can.
+ [ ] Take screenshots of the map, route and lock screens for the paper.
+ [ ] Pull the CSV logs: adb pull /sdcard/Android/data/<package>/files/ .
+
+
+
+Siddhantanav - plan to Friday 4 December 2026                                                                              Page 1
+ Thursday 3 Dec: backup session and paper numbers
+ [ ] Morning: repeat any cloudy or failed Wednesday sessions.
+ [ ] Send me: the CSV files, phone model(s), Android version, stride length, phone placement, the measured bearing
+ and route lengths, and the screenshots.
+ [ ] I will fill Tables IV and V, rewrite the abstract and conclusion around the real numbers, and update the response
+ document.
+ [ ] You: verify references [10], [15], [16] (search each title on IEEE Xplore / MDPI / Taylor & Francis). Delete any you
+ cannot find.
+ [ ] You: fill the yellow placeholders (stride, placement, devices, site, offline clock behaviour in airplane mode).
+
+ Friday 4 Dec: finish
+ [ ] Read the full paper once, aloud, checking every number against your data.
+ [ ] Remove every yellow highlight and the 'AUTHORS:' notes; add author names and affiliations (if the conference
+ allows).
+ [ ] Check page limit and IEEE template with the conference instructions.
+ [ ] Export to PDF, check figures, submit.
+ [ ] Keep the response-to-reviewers document in case the conference asks for it.
+
+
+
+
+Siddhantanav - plan to Friday 4 December 2026                                                                          Page 2
+ 3. Data to record in the field
+ Test                   Record per trial                                                          Goes into
+ Heading error          Method, raw azimuth, corrected azimuth, Sun azimuth/altitude, offset,     Table IV (mean, SD, max)
+                        true bearing, time
+ Distance error         Route length, steps, true distance, end-point error (m), stride used      Table V
+ Clock sensitivity      Clock error applied, offset before/after                                  Discussion
+ Setup                  Phone model, Android version, placement, stride length, site, date,       Limitations / setup text
+                        weather
+
+
+ 4. Risks and fallbacks
+ Risk                                      Fallback
+ Cloudy Wednesday                          Repeat Thursday morning; calibration needs a visible Sun. Report cloud days honestly
+                                           as a limitation.
+ Lock button not working by Tuesday        Aim at the Sun by hand and compute the offset with siddhantic_vs_noaa_check.py;
+ night                                     state the method truthfully in the paper.
+ Build keeps failing                       Send me the first 20 error lines. If the vtm_* modules are the problem, switch to the
+                                           Maven artifacts.
+ Poor results                              Report them. An honest weak result is acceptable; unsupported claims are not.
+ Time runs out                             Drop in this order: gyro-only baseline, 300 m walk, second phone. Never drop
+                                           Sun-calibrated vs raw.
+
+
+ 5. Command cheat sheet (PowerShell, from the project folder)
+           adb devices                                  # phone should show 'device'
+           .\gradlew.bat --version                      # expect Gradle 9.2.1
+           .\gradlew.bat assembleDebug                  # build
+           .\gradlew.bat installDebug                   # install on phone
+           adb logcat | Select-String "IKS_NAV|SENSOR_CHECK"
+           adb push hyderabad.map /sdcard/Android/data/<package>/files/
+           adb pull /sdcard/Android/data/<package>/files/ .
+
+
+
+
+Siddhantanav - plan to Friday 4 December 2026                                                                                  Page 3
+ 6. Prompt 1 - make it build and run
+           Goal: make this Android project build and run on my connected phone (device
+           id y58l5l8toz8xbqb6). Windows 11, PowerShell, JDK 21, Android SDK at
+           C:\Android\sdk are already set up. Show me each change before making it.
+           Do not delete features, stub out logic, or hardcode values just to get past
+           an error. Do not modify files unrelated to the build.
+
+           1. Run .\gradlew.bat assembleDebug and fix errors one at a time. Known problems:
+              a) settings.gradle includes :vtm, :vtm-android, :vtm-themes from the folders
+                 vtm_sources, vtm_android_sources, vtm_themes_sources, which are not in
+                 the repo. First search this machine and ask me whether I have them. If
+                 not, replace the project(...) dependencies in app/build.gradle with the
+                 matching org.mapsforge Maven artifacts (vtm, vtm-android, vtm-themes) at
+                 the same version as the existing natives lines, and remove the three
+                 include and projectDir lines from settings.gradle.
+              b) MainActivity uses a missing class SiddhantaCalculator (calculateNow(),
+                 calculateGhati(Calendar, double), HYDERABAD_LONGITUDE, a snapshot with
+                 nakshatra, lagna, auspiciousDirection, desantara, formatDesantara()).
+                 Ask me whether I have the original file. Only if I don't, write the
+                 simplest correct version that fits how MainActivity calls it, and tell
+                 me what you assumed.
+           2. When assembleDebug succeeds, run .\gradlew.bat installDebug, then launch
+              the app with adb shell am start.
+           3. Read the package name from app/build.gradle and push my map file:
+              adb push <path to hyderabad.map> /sdcard/Android/data/<package>/files/
+              Ask me where hyderabad.map is.
+           4. Check the GraphHopper offline routing data that RoutingManager expects and
+              tell me if any graph folder or file is missing.
+           5. Report: every change made (file + reason), what still fails, and the logcat
+              lines tagged IKS_NAV.
+
+
+ 7. Prompt 2 - Sun lock and logging (after Prompt 1 works)
+           Goal: integrate sun-aligned heading calibration. Show each change before
+           making it.
+
+           1. Copy SuryaSiddhantaSolar.java and SolarHeadingCalibrator.java (path:
+              <where you saved them>) into
+              app/src/main/java/com/example/iksnavigationapp/. They are not
+              compile-tested; fix compile errors minimally and tell me what you changed.
+           2. In MainActivity's sensorListener and in SensorHandler, replace
+              "+ SiddhantaEngine.getTrueNorthOffset()" with calibrator.apply(rawAzimuth).
+              Keep the raw rotation-vector azimuth for calibrator.addSample(). Keep the
+              old fixed 1.85 degree offset selectable through a boolean flag, so I can
+              compare methods in the field test.
+           3. Add a "Lock on Sun" button: begin() on press, addSample() on each rotation
+              vector event for about 2 seconds, then
+              finish(System.currentTimeMillis(), lat, lon) with the current start
+              location. Show Outcome.reason and the offset in a Toast and a small label.
+           4. Add a heading-test mode that, on tapping "Record", appends a line to a CSV
+              in the app's external files directory: timestamp, method (raw / fixed185 /
+              calibrated), raw azimuth, corrected azimuth, sun azimuth, sun altitude,
+              offset, lat, lon. Also log each step with the same fields.
+           5. Add a JVM unit test: Hyderabad (17.385, 78.4867) at 2026-12-01T03:00:00Z
+              should give azimuth about 125.2 deg (tolerance 0.3) and altitude about
+              24.3 deg.
+           6. Build, install, and tell me how to pull the CSV with adb pull.
+
+
+ 8. Rules to keep the paper honest
+ - Only claim what the code does and your measurements show. - If you change the code, tell me so the paper text
+ stays in step. - The Siddhantic azimuth is less accurate than modern algorithms; the paper says so, and that is fine. -
+ Do not reuse the old 1.5 deg and 3-5 percent figures unless you can show how they were measured. - Remove all
+ yellow highlights before submitting.
+
+
+
+
+Siddhantanav - plan to Friday 4 December 2026                                                                        Page 4
+

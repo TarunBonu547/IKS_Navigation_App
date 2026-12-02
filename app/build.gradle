@@ -66,8 +66,6 @@ dependencies {
     implementation libs.graphhopper.core
     implementation libs.osmosis.osm.binary
     implementation libs.javax.annotation.api
-    implementation libs.maplibre.android
-    implementation libs.maplibre.annotation
     implementation libs.nanohttpd
     implementation "org.mapsforge:vtm-android:${libs.versions.mapsforge.get()}"
     implementation "org.mapsforge:vtm-themes:${libs.versions.mapsforge.get()}"

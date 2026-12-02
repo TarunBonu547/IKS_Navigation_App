@@ -13,3 +13,7 @@
 .externalNativeBuild
 .cxx
 local.properties
+offline-assets/
+*.map
+*.pbf
+__pycache__/

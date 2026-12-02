@@ -111,8 +111,8 @@ public class SensorHandler implements SensorEventListener {
             // --- APPLY HEADING OFFSET (calibrated or fixed 1.85 deg) ---
             float corrected;
             if (useFixedOffset) {
-                corrected = smoothedAzimuth + 1.85f;
-            } else if (calibrator != null) {
+                corrected = (smoothedAzimuth + 1.85f) % 360f;
+            } else if (calibrator != null && calibrator.isValid(System.currentTimeMillis())) {
                 corrected = (float) calibrator.apply(smoothedAzimuth);
             } else {
                 corrected = smoothedAzimuth;

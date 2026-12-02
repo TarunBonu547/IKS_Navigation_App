@@ -12,6 +12,7 @@ import com.graphhopper.config.Profile;
 import com.graphhopper.util.PointList;
 
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -60,6 +61,19 @@ public class RoutingManager {
         }
     }
 
+    private boolean hasCompleteGraphCache(File graphFolder) {
+        if (graphFolder == null || !graphFolder.isDirectory()) return false;
+        String[] requiredFiles = {"properties", "nodes", "edges", "geometry", "location_index"};
+        for (String name : requiredFiles) {
+            File file = new File(graphFolder, name);
+            if (!file.isFile() || file.length() == 0) {
+                Log.w(TAG, "Graph cache incomplete: missing " + name);
+                return false;
+            }
+        }
+        return true;
+    }
+
     /**
      * Initializes the engine using direct PBF import.
      */
@@ -67,82 +81,105 @@ public class RoutingManager {
                                         Runnable onReady,
                                         Runnable onError) {
         new Thread(() -> {
-            try {
-                Log.d(TAG, "Initializing GraphHopper 3.0...");
+            boolean retried = false;
+            boolean loadingExistingCache = false;
+            File graphFolder = null;
 
-                // 1. Path Configuration
-                File baseDir = context.getFilesDir();
-                File pbfFile = new File(baseDir, "routing_data.pbf");
-                File graphFolder = new File(baseDir, "graph");
+            while (true) {
+                try {
+                    isReady = false;
+                    Log.d(TAG, "Initializing GraphHopper...");
 
-                // Persistent Check: Verify if the graph is already imported and has content
-                boolean graphExists = graphFolder.exists() && 
-                                     graphFolder.isDirectory() && 
-                                     graphFolder.list() != null && 
-                                     graphFolder.list().length > 0;
-
-                // Load Logic: If the folder exists, we skip the deletion and PBF copying
-                if (!graphExists) {
-                    Log.d(TAG, "Graph cache missing or corrupted. Starting fresh import...");
-                    if (listener != null) listener.onProgress(10, "PREPARING_IMPORT");
-
-                    // Conditional Deletion: ONLY if it exists but is partial/corrupted
-                    if (graphFolder.exists()) {
-                        Log.d(TAG, "Deleting partial/corrupted graph folder...");
-                        deleteDirectory(graphFolder);
+                    // Use external files dir where the PBF is stored (matches adb copy location)
+                    File baseDir = context.getExternalFilesDir(null);
+                    if (baseDir == null) {
+                        throw new IllegalStateException("External files directory is unavailable");
                     }
+                    File pbfFile = new File(baseDir, "routing_data_city_core.osm.pbf");
+                    if (!pbfFile.isFile()) {
+                        pbfFile = new File(baseDir, "routing_data.pbf");
+                    }
+                    graphFolder = new File(baseDir, "graph_hyderabad_v2");
 
-                    // Path Alignment: Ensure PBF is available for the import process
+                    // Validate PBF exists before any cache or import logic
                     if (!pbfFile.exists()) {
-                        Log.d(TAG, "Copying PBF from assets (524MB - please wait)...");
-                        if (listener != null) listener.onProgress(15, "COPYING_PBF");
-                        copyAssetToFile("routing_data.pbf", pbfFile);
+                        throw new FileNotFoundException(
+                                "Routing PBF not found at " + pbfFile.getAbsolutePath() +
+                                ". Copy the PBF file to " + baseDir.getAbsolutePath());
                     }
-                } else {
-                    Log.d(TAG, "Valid graph cache found. Fast-loading engine...");
-                    if (listener != null) listener.onProgress(10, "VALIDATING_CACHE");
+                    Log.d(TAG, "Using routing PBF: " + pbfFile.getAbsolutePath()
+                            + " (" + pbfFile.length() + " bytes)");
+
+                    // Check if graph cache exists (only checks folder has files, not validity)
+                    boolean graphExists = hasCompleteGraphCache(graphFolder);
+                    loadingExistingCache = graphExists;
+
+                    if (!graphExists) {
+                        Log.d(TAG, "Graph cache missing. Starting fresh import...");
+                        if (listener != null) listener.onProgress(10, "PREPARING_IMPORT");
+                        if (graphFolder.exists()) {
+                            deleteDirectory(graphFolder);
+                        }
+                    } else {
+                        Log.d(TAG, "Graph cache found. Attempting cache load...");
+                        if (listener != null) listener.onProgress(10, "VALIDATING_CACHE");
+                    }
+
+                    GraphHopperConfig config = new GraphHopperConfig();
+                    config.putObject("datareader.file", pbfFile.getAbsolutePath());
+                    config.putObject("graph.location", graphFolder.getAbsolutePath());
+
+                    config.putObject("graph.dataaccess", "MMAP");
+                    config.putObject("import.osm.ignored_highways", "");
+
+                    Profile footProfile = new Profile("foot")
+                            .setVehicle("foot")
+                            .setWeighting("fastest");
+                    config.setProfiles(Collections.singletonList(footProfile));
+                    config.putObject("profiles_ch", Collections.emptyList());
+                    config.putObject("profiles_lm", Collections.emptyList());
+
+                    hopper = new GraphHopper();
+                    hopper.init(config);
+
+                    if (graphExists) {
+                        if (listener != null) listener.onProgress(30, "LOADING_ENGINE");
+                        Log.d(TAG, "LOADING FROM CACHE");
+                    } else {
+                        if (listener != null) listener.onProgress(30, "IMPORT_STARTING");
+                        Log.d(TAG, "IMPORT STARTED");
+                    }
+
+                    hopper.importOrLoad();
+
+                    isReady = true;
+                    Log.d(TAG, "SYSTEM_READY: " + (graphExists ? "Loaded from cache" : "Imported") + " successfully.");
+
+                    if (listener != null) listener.onProgress(100, "READY");
+                    if (onReady != null) onReady.run();
+                    return;
+
+                } catch (Exception e) {
+                    isReady = false;
+
+                    // Recovery: if cache load failed and we haven't retried yet,
+                    // delete the corrupt graph folder and retry once with fresh import
+                    if (!retried && loadingExistingCache && graphFolder != null && graphFolder.exists()) {
+                        retried = true;
+                        Log.w(TAG, "Cached graph load failed (" + e.getMessage()
+                                + "). Clearing corrupt cache and retrying once...");
+                        try {
+                            deleteDirectory(graphFolder);
+                        } catch (Exception delEx) {
+                            Log.e(TAG, "Failed to delete corrupt graph folder", delEx);
+                        }
+                        continue;
+                    }
+
+                    Log.e(TAG, "ENGINE LOAD FAILED: " + e.getMessage(), e);
+                    if (onError != null) onError.run();
+                    return;
                 }
-
-                // 2. Configuration Setup for GH 3.0
-                GraphHopperConfig config = new GraphHopperConfig();
-                config.putObject("datareader.file", pbfFile.getAbsolutePath());
-                config.putObject("graph.location", graphFolder.getAbsolutePath());
-                
-                // Memory management and mobile optimizations
-                config.putObject("graph.dataaccess", "MMAP");
-                config.putObject("import.osm.ignored_highways", "");
-
-                // 3. Profile Setup: 'foot' with fastest weighting
-                Profile footProfile = new Profile("foot")
-                        .setVehicle("foot")
-                        .setWeighting("fastest");
-
-                config.setProfiles(Collections.singletonList(footProfile));
-
-                // 4. Disable Preparation (CH/LM) for faster initial import
-                config.putObject("profiles_ch", Collections.emptyList());
-                config.putObject("profiles_lm", Collections.emptyList());
-
-                // 5. Engine Creation and Execution
-                hopper = new GraphHopper();
-                hopper.init(config);
-                
-                if (listener != null) listener.onProgress(30, graphExists ? "LOADING_ENGINE" : "IMPORT_STARTING");
-                
-                Log.d(TAG, graphExists ? "LOADING FROM CACHE - V3.0" : "IMPORT STARTED - V3.0");
-                
-                // Load Logic: Calls import only if needed, otherwise loads from folder
-                hopper.importOrLoad();
-
-                isReady = true;
-                Log.d(TAG, "SYSTEM_READY: " + (graphExists ? "Loaded" : "Imported") + " successfully.");
-
-                if (listener != null) listener.onProgress(100, "READY");
-                if (onReady != null) onReady.run();
-
-            } catch (Exception e) {
-                Log.e(TAG, "ENGINE LOAD FAILED: " + e.getMessage(), e);
-                if (onError != null) onError.run();
             }
         }).start();
     }

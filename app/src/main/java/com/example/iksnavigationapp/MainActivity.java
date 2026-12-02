@@ -32,9 +32,11 @@ import android.view.animation.DecelerateInterpolator;
 import android.widget.ArrayAdapter;
 import android.widget.AutoCompleteTextView;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AppCompatDelegate;
@@ -96,6 +98,7 @@ import java.util.Locale;
  */
 public class MainActivity extends AppCompatActivity {
     private enum MapSelectionMode { NONE, SETTING_START, SETTING_END, LOCKED_START, LOCKED_END }
+    public enum HeadingMode { RAW, FIXED_185, SUN_CALIBRATED }
 
     private static final double YOJANA_KM = 8.0;
     private double currentLat = 17.3850; // Hyderabad
@@ -122,17 +125,29 @@ public class MainActivity extends AppCompatActivity {
 
     private boolean isInitialized = false;
     private boolean isNavigating = false;
+    private boolean isNavigationPaused = false;
+    private boolean compassMonitoring = false;
     private boolean isSiddhantaMode = false;
     private boolean isARMode = false;
     private boolean isMetric = false;
+    private boolean stepMonitoring = false;
     private int stepCount = 0;
+    private int selectedRouteIndex = 0;
+    private boolean hasHeadingReading = false;
+    private boolean plannerSelectionPending = false;
 
     // ── Sun-aligned heading calibration ──
     private final SolarHeadingCalibrator calibrator = new SolarHeadingCalibrator();
     private boolean useFixedOffset = false;      // toggle: fixed 1.85 deg vs calibrated
     private boolean calibrating = false;
     private long calibrateEndTime = 0;
+    private int calibrationSampleCount = 0;
+    private HeadingMode headingMode = HeadingMode.RAW;
+    private SolarHeadingCalibrator.Outcome calibrationOutcome;
+    private boolean synchronizingHeadingControl;
     private TextView tvCalibLabel;               // shows reason + offset
+    private double sumCameraElev = 0;            // mean camera elevation over lock window
+    private int cameraSampleCount = 0;
 
     private SensorManager sensorManager;
     private Sensor rotationSensor, stepDetectorSensor;
@@ -150,6 +165,10 @@ public class MainActivity extends AppCompatActivity {
     private MarkerItem tempStartMarker;
     private MarkerItem tempEndMarker;
     private androidx.activity.result.ActivityResultLauncher<String[]> locationPermissionRequest;
+    private androidx.activity.result.ActivityResultLauncher<String> activityRecognitionPermissionRequest;
+    private androidx.activity.result.ActivityResultLauncher<String> stepCounterPermissionRequest;
+    private static final String STATE_CURRENT_SCREEN = "current_screen";
+    private String currentScreen = "home";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -169,6 +188,8 @@ public class MainActivity extends AppCompatActivity {
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
         stepDetectorSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR);
+        isMetric = getSharedPreferences("siddhantanav_preferences", MODE_PRIVATE)
+                .getBoolean("metric_units", true);
 
         initMap();
 
@@ -188,10 +209,32 @@ public class MainActivity extends AppCompatActivity {
                 } else {
                     com.google.android.material.snackbar.Snackbar.make(binding.getRoot(), "Vedic Calibration requires Landmark access.", com.google.android.material.snackbar.Snackbar.LENGTH_INDEFINITE).show();
                 }
+                refreshDashboardState();
             }
         );
+        activityRecognitionPermissionRequest = registerForActivityResult(
+                new androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+                isGranted -> {
+                    if (isGranted) {
+                        startNavigation();
+                    } else {
+                        Toast.makeText(this, "Activity recognition permission is required for step counting.",
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+        stepCounterPermissionRequest = registerForActivityResult(
+                new androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+                isGranted -> {
+                    if (isGranted) startStepMonitoring();
+                    else Toast.makeText(this,
+                            "Activity recognition permission is required for step counting.",
+                            Toast.LENGTH_LONG).show();
+                    refreshFeatureScreen();
+                });
 
-        binding.mapView.setAlpha(0.8f);
+        setupNavigationShell(savedInstanceState);
+
+        binding.mapView.setAlpha(1.0f);
         if (hasLocationPermission() && hasPhoneStatePermission()) {
             calibrateVedicLandmark();
         } else {
@@ -204,6 +247,484 @@ public class MainActivity extends AppCompatActivity {
         animationHandler.post(animationRunnable);
     }
 
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putString(STATE_CURRENT_SCREEN, currentScreen);
+        super.onSaveInstanceState(outState);
+    }
+
+    private void setupNavigationShell(Bundle savedInstanceState) {
+        binding.mainBottomNavigation.setOnItemSelectedListener(item -> {
+            int itemId = item.getItemId();
+            if (itemId == R.id.navigation_home) {
+                showFeatureScreen("home");
+            } else if (itemId == R.id.navigation_map) {
+                showMapScreen();
+            } else if (itemId == R.id.navigation_live) {
+                showFeatureScreen("navigation");
+            } else if (itemId == R.id.navigation_compass) {
+                showFeatureScreen("compass");
+            } else if (itemId == R.id.navigation_settings) {
+                showFeatureScreen("settings");
+            } else {
+                return false;
+            }
+            return true;
+        });
+
+        if (savedInstanceState != null) {
+            currentScreen = savedInstanceState.getString(STATE_CURRENT_SCREEN, "home");
+        }
+        activateScreen(currentScreen);
+
+        getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (!"home".equals(currentScreen)) {
+                    showFeatureScreen("home");
+                } else {
+                    finish();
+                }
+            }
+        });
+    }
+
+    private void activateScreen(String screen) {
+        if ("map".equals(screen)) {
+            showMapScreen();
+            return;
+        }
+        showFeatureScreen(screen);
+    }
+
+    public void showMapScreen() {
+        showMapBackedScreen("map");
+    }
+
+    public void showFeatureScreen(String screen) {
+        if ("map".equals(screen) || "route_planner".equals(screen) || "navigation".equals(screen)) {
+            showMapBackedScreen(screen);
+            return;
+        }
+
+        currentScreen = screen;
+        binding.mapExperience.setVisibility(View.GONE);
+        binding.featureScreenHost.setVisibility(View.VISIBLE);
+        binding.featureScreenHost.setBackgroundColor(getColor(R.color.app_bg));
+
+        androidx.fragment.app.Fragment fragment = createFeatureFragment(screen);
+        displayFragment(screen, fragment);
+        if ("home".equals(screen)) refreshDashboardState();
+
+        int selectedItem = "compass".equals(screen) ? R.id.navigation_compass
+                : "settings".equals(screen) ? R.id.navigation_settings
+                : R.id.navigation_home;
+        binding.mainBottomNavigation.getMenu().findItem(selectedItem).setChecked(true);
+    }
+
+    private void showMapBackedScreen(String screen) {
+        currentScreen = screen;
+        binding.mapExperience.setVisibility(View.VISIBLE);
+        binding.featureScreenHost.setVisibility(View.VISIBLE);
+        binding.featureScreenHost.setBackgroundColor(Color.TRANSPARENT);
+        setLegacyMapOverlaysVisible(false);
+
+        androidx.fragment.app.Fragment fragment;
+        if ("route_planner".equals(screen)) {
+            fragment = new RoutePlannerFragment();
+        } else if ("navigation".equals(screen)) {
+            fragment = new LiveNavigationFragment();
+        } else {
+            fragment = new MapControlsFragment();
+        }
+        displayFragment(screen, fragment);
+
+        int selectedItem = "navigation".equals(screen)
+                ? R.id.navigation_live : R.id.navigation_map;
+        binding.mainBottomNavigation.getMenu().findItem(selectedItem).setChecked(true);
+    }
+
+    private androidx.fragment.app.Fragment createFeatureFragment(String screen) {
+        String tag = "screen:" + screen;
+        androidx.fragment.app.FragmentManager fragmentManager = getSupportFragmentManager();
+        androidx.fragment.app.Fragment existing = fragmentManager.findFragmentByTag(tag);
+        if (existing != null) return existing;
+        if ("home".equals(screen)) return new HomeDashboardFragment();
+        if ("compass".equals(screen)) return new CompassFragment();
+        if ("sun_calibration".equals(screen)) return new SunCalibrationFragment();
+        return FeatureScreenFragment.newInstance(screen);
+    }
+
+    private void displayFragment(String screen, androidx.fragment.app.Fragment fragment) {
+        androidx.fragment.app.FragmentManager fragmentManager = getSupportFragmentManager();
+        String tag = "screen:" + screen;
+        androidx.fragment.app.Fragment existing = fragmentManager.findFragmentByTag(tag);
+        androidx.fragment.app.FragmentTransaction transaction = fragmentManager.beginTransaction()
+                .setReorderingAllowed(true);
+        for (androidx.fragment.app.Fragment currentFragment : fragmentManager.getFragments()) {
+            if (currentFragment.getId() == R.id.featureScreenHost
+                    && currentFragment != existing && !currentFragment.isHidden()) {
+                transaction.hide(currentFragment);
+            }
+        }
+
+        if (existing == null) {
+            transaction.add(R.id.featureScreenHost, fragment, tag);
+        } else if (existing.isHidden()) {
+            transaction.show(existing);
+        }
+        transaction.commitNow();
+    }
+
+    private void setLegacyMapOverlaysVisible(boolean visible) {
+        int visibility = visible ? View.VISIBLE : View.GONE;
+        binding.glassHeader.setVisibility(visibility);
+        binding.navSelectionCard.setVisibility(visibility);
+        binding.btnMyLocation.setVisibility(visibility);
+        binding.holographicTelemetry.setVisibility(visibility);
+        binding.navigationBottomSheet.setVisibility(View.GONE);
+    }
+
+    public void beginPlannerPointSelection(boolean selectingStart) {
+        plannerSelectionPending = true;
+        currentScreen = "map";
+        binding.mapExperience.setVisibility(View.VISIBLE);
+        binding.featureScreenHost.setVisibility(View.GONE);
+        setLegacyMapOverlaysVisible(false);
+        binding.mainBottomNavigation.getMenu().findItem(R.id.navigation_map).setChecked(true);
+        mapSelectionMode = selectingStart ? MapSelectionMode.SETTING_START : MapSelectionMode.SETTING_END;
+        showTempMarker(selectingStart);
+        Toast.makeText(this, selectingStart
+                ? "Tap the map to choose the start point"
+                : "Tap the map to choose the destination", Toast.LENGTH_SHORT).show();
+    }
+
+    String getPlannerStartLabel() {
+        return formatPlannerPoint(startPoint);
+    }
+
+    String getPlannerEndLabel() {
+        return formatPlannerPoint(endPoint);
+    }
+
+    String getPlannerRouteSummary(int index) {
+        TextView value = index == 0 ? binding.tvSaffronEta
+                : index == 1 ? binding.tvBlueEta : binding.tvGreyEta;
+        CharSequence summary = value.getText();
+        return summary == null || summary.length() == 0 || summary.toString().startsWith("--")
+                ? getString(R.string.route_waiting) : summary.toString();
+    }
+
+    private String formatPlannerPoint(GeoPoint point) {
+        return point == null ? getString(R.string.choose_on_map)
+                : String.format(Locale.US, "%.5f, %.5f", point.getLatitude(), point.getLongitude());
+    }
+
+    boolean hasRouteEndpoints() {
+        return startPoint != null && endPoint != null;
+    }
+
+    boolean hasRoutes() {
+        return routePointList != null && routePointList.size() > 1;
+    }
+
+    int getSelectedRouteIndex() {
+        return selectedRouteIndex;
+    }
+
+    public void calculateRoutes() {
+        if (!hasRouteEndpoints()) {
+            Toast.makeText(this, R.string.set_points_first, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!isRoutingEngineReady()) {
+            Toast.makeText(this, R.string.status_routing_loading, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        calcThreePaths();
+    }
+
+    public void selectRoute(int index) {
+        if (index == 0) focusRouteCard(binding.cardRouteSaffron);
+        else if (index == 1) focusRouteCard(binding.cardRouteBlue);
+        else if (index == 2) focusRouteCard(binding.cardRouteGrey);
+    }
+
+    public void swapRouteEndpoints() {
+        GeoPoint previousStart = startPoint;
+        startPoint = endPoint;
+        endPoint = previousStart;
+
+        if (markersLayer != null) {
+            if (startMarker != null) markersLayer.removeItem(startMarker);
+            if (endMarker != null) markersLayer.removeItem(endMarker);
+            startMarker = startPoint == null ? null : new MarkerItem("Start", "", startPoint);
+            endMarker = endPoint == null ? null : new MarkerItem("End", "", endPoint);
+            if (startMarker != null) {
+                startMarker.setMarker(startNeedleSymbol);
+                markersLayer.addItem(startMarker);
+            }
+            if (endMarker != null) {
+                endMarker.setMarker(endNeedleSymbol);
+                markersLayer.addItem(endMarker);
+            }
+            vtmMap.updateMap(true);
+        }
+        selectedRouteIndex = 0;
+        routePointList = null;
+        if (hasRouteEndpoints()) calcThreePaths();
+        refreshRoutePlannerScreen();
+    }
+
+    public void zoomMap(double factor) {
+        if (vtmMap == null) return;
+        MapPosition position = new MapPosition();
+        vtmMap.viewport().getMapPosition(position);
+        double newScale = Math.max(1.0, Math.min(1 << 20, position.scale * factor));
+        GeoPoint center = position.getGeoPoint();
+        vtmMap.setMapPosition(center.getLatitude(), center.getLongitude(), newScale);
+        vtmMap.updateMap(true);
+    }
+
+    private void refreshRoutePlannerScreen() {
+        androidx.fragment.app.Fragment fragment = getSupportFragmentManager().findFragmentByTag("screen:route_planner");
+        if (fragment instanceof RoutePlannerFragment) {
+            ((RoutePlannerFragment) fragment).refresh();
+        }
+    }
+
+    private void refreshLiveNavigationScreen() {
+        androidx.fragment.app.Fragment fragment = getSupportFragmentManager().findFragmentByTag("screen:navigation");
+        if (fragment instanceof LiveNavigationFragment) {
+            ((LiveNavigationFragment) fragment).refresh();
+        }
+    }
+
+    private void refreshCompassAndCalibrationScreens() {
+        if ("compass".equals(currentScreen)) {
+            androidx.fragment.app.Fragment compass =
+                    getSupportFragmentManager().findFragmentByTag("screen:compass");
+            if (compass instanceof CompassFragment) {
+                ((CompassFragment) compass).refreshHeading();
+            }
+        } else if ("sun_calibration".equals(currentScreen)) {
+            androidx.fragment.app.Fragment calibration =
+                    getSupportFragmentManager().findFragmentByTag("screen:sun_calibration");
+            if (calibration instanceof SunCalibrationFragment) {
+                ((SunCalibrationFragment) calibration).refresh();
+            }
+        }
+    }
+
+    private void refreshFeatureScreen() {
+        androidx.fragment.app.Fragment fragment =
+                getSupportFragmentManager().findFragmentByTag("screen:" + currentScreen);
+        if (fragment instanceof FeatureScreenFragment) {
+            ((FeatureScreenFragment) fragment).refresh();
+        }
+    }
+
+    private void hideFeatureFragments() {
+        androidx.fragment.app.FragmentManager fragmentManager = getSupportFragmentManager();
+        androidx.fragment.app.FragmentTransaction transaction = fragmentManager.beginTransaction();
+        boolean hasFragments = false;
+        for (androidx.fragment.app.Fragment fragment : fragmentManager.getFragments()) {
+            if (fragment.getId() == R.id.featureScreenHost && fragment.isVisible()) {
+                transaction.hide(fragment);
+                hasFragments = true;
+            }
+        }
+        if (hasFragments) {
+            transaction.commit();
+        } else {
+            transaction.commitNow();
+        }
+    }
+
+    boolean isOfflineMapAvailable() {
+        File externalFiles = getExternalFilesDir(null);
+        File mapFile = externalFiles == null ? null : new File(externalFiles, "hyderabad.map");
+        return mapFile != null && mapFile.isFile() && mapFile.length() > 0;
+    }
+
+    boolean isRoutingEngineReady() {
+        return routingManager != null && routingManager.isReady();
+    }
+
+    boolean isCompassSensorAvailable() {
+        return rotationSensor != null;
+    }
+
+    boolean isSunCalibrationValid() {
+        return calibrator.isValid(System.currentTimeMillis());
+    }
+
+    HeadingMode getHeadingMode() {
+        return headingMode;
+    }
+
+    void setHeadingMode(HeadingMode mode) {
+        headingMode = mode;
+        useFixedOffset = mode == HeadingMode.FIXED_185;
+        if (binding != null && binding.cbFixedOffset.isChecked() != useFixedOffset) {
+            synchronizingHeadingControl = true;
+            binding.cbFixedOffset.setChecked(useFixedOffset);
+            synchronizingHeadingControl = false;
+        }
+        refreshCompassAndCalibrationScreens();
+        refreshLiveNavigationScreen();
+    }
+
+    float getCurrentHeading() {
+        return currentBearing;
+    }
+
+    boolean hasHeadingReading() {
+        return hasHeadingReading;
+    }
+
+    String getRawHeadingLabel() {
+        return hasHeadingReading
+                ? getString(R.string.compass_raw_heading_value, lastRawAzimuth)
+                : getString(R.string.compass_raw_heading_unavailable);
+    }
+
+    String getHeadingModeLabel() {
+        if (headingMode == HeadingMode.FIXED_185) {
+            return getString(R.string.compass_mode_fixed_label);
+        }
+        if (headingMode == HeadingMode.SUN_CALIBRATED) {
+            return calibrator.isValid(System.currentTimeMillis())
+                    ? getString(R.string.compass_mode_sun_active)
+                    : getString(R.string.compass_mode_sun_unavailable);
+        }
+        return getString(R.string.compass_mode_raw_label);
+    }
+
+    int getCalibrationSampleCount() {
+        return calibrationSampleCount;
+    }
+
+    String getSolarAzimuthLabel() {
+        SuryaSiddhantaSolar.Result sun = getCurrentSolarPosition();
+        return getString(R.string.sun_value_degrees, getString(R.string.sun_azimuth),
+                sun.azimuthDeg);
+    }
+
+    String getSolarAltitudeLabel() {
+        SuryaSiddhantaSolar.Result sun = getCurrentSolarPosition();
+        return getString(R.string.sun_value_degrees, getString(R.string.sun_altitude),
+                sun.altitudeDeg);
+    }
+
+    String getLocalTimeLabel() {
+        java.text.DateFormat format = java.text.DateFormat.getDateTimeInstance(
+                java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT, Locale.getDefault());
+        return getString(R.string.sun_value_text, getString(R.string.sun_time),
+                format.format(new java.util.Date()));
+    }
+
+    String getSolarCoordinatesLabel() {
+        double[] coordinates = getCalibrationCoordinates();
+        return getString(R.string.sun_coordinates_value, coordinates[0], coordinates[1]);
+    }
+
+    String getCalibrationOffsetLabel() {
+        if (!calibrator.isValid(System.currentTimeMillis())) {
+            return getString(R.string.sun_value_text, getString(R.string.sun_offset),
+                    getString(R.string.sun_expired));
+        }
+        return getString(R.string.sun_value_degrees, getString(R.string.sun_offset),
+                calibrator.getOffsetDeg());
+    }
+
+    String getCalibrationValidityLabel() {
+        if (!calibrator.isValid(System.currentTimeMillis())) {
+            return getString(R.string.sun_value_text, getString(R.string.sun_validity),
+                    getString(R.string.sun_expired));
+        }
+        long remainingMs = getCalibrationRemainingMs();
+        int remainingMinutes = (int) Math.max(0, (remainingMs + 59999) / 60000);
+        return getString(R.string.sun_valid_until, remainingMinutes);
+    }
+
+    String getCalibrationResultLabel() {
+        if (calibrating) return getString(R.string.sun_calibrating);
+        if (calibrationOutcome != null) {
+            return getString(R.string.sun_calibration_result, calibrationOutcome.reason);
+        }
+        if (calibrator.isValid(System.currentTimeMillis())) {
+            return getString(R.string.sun_calibration_result, "Locked");
+        }
+        return getString(R.string.sun_idle);
+    }
+
+    private long getCalibrationRemainingMs() {
+        if (calibrationCompletedAtMs < 0) return 0;
+        return Math.max(0, SolarHeadingCalibrator.MAX_AGE_MS
+                - (System.currentTimeMillis() - calibrationCompletedAtMs));
+    }
+
+    private long calibrationCompletedAtMs = -1;
+
+    private double[] getCalibrationCoordinates() {
+        if (startPoint != null) {
+            return new double[]{startPoint.getLatitude(), startPoint.getLongitude()};
+        }
+        return new double[]{CHARMINAR.getLatitude(), CHARMINAR.getLongitude()};
+    }
+
+    private SuryaSiddhantaSolar.Result getCurrentSolarPosition() {
+        double[] coordinates = getCalibrationCoordinates();
+        return SuryaSiddhantaSolar.compute(System.currentTimeMillis(), coordinates[0], coordinates[1]);
+    }
+
+    void startCompassMonitoring() {
+        if (rotationSensor == null || compassMonitoring) return;
+        sensorManager.registerListener(sensorListener, rotationSensor, SensorManager.SENSOR_DELAY_UI);
+        compassMonitoring = true;
+    }
+
+    void stopCompassMonitoring() {
+        if (!compassMonitoring) return;
+        if (!isNavigating) {
+            sensorManager.unregisterListener(sensorListener, rotationSensor);
+        }
+        compassMonitoring = false;
+    }
+
+    void startSunLockFromScreen() {
+        if (rotationSensor == null) {
+            calibrationOutcome = new SolarHeadingCalibrator.Outcome(false,
+                    getString(R.string.compass_sensor_missing), 0, 0, 0, 0);
+            refreshCompassAndCalibrationScreens();
+            return;
+        }
+        startCompassMonitoring();
+        startSunLock();
+    }
+
+    private float applySelectedHeading(float rawAzimuth, long now) {
+        if (headingMode == HeadingMode.FIXED_185) return (rawAzimuth + 1.85f) % 360f;
+        if (headingMode == HeadingMode.SUN_CALIBRATED && calibrator.isValid(now)) {
+            return (float) calibrator.apply(rawAzimuth);
+        }
+        return rawAzimuth;
+    }
+
+    private String getEffectiveHeadingMethod(long now) {
+        if (headingMode == HeadingMode.FIXED_185) return "fixed185";
+        if (headingMode == HeadingMode.SUN_CALIBRATED && calibrator.isValid(now)) return "calibrated";
+        return "raw";
+    }
+
+    void refreshDashboardState() {
+        androidx.fragment.app.Fragment fragment = getSupportFragmentManager().findFragmentByTag("screen:home");
+        if (fragment instanceof HomeDashboardFragment) {
+            ((HomeDashboardFragment) fragment).refreshStatus();
+        }
+    }
+
     class TouchLayer extends org.oscim.layers.Layer implements org.oscim.event.GestureListener {
 
         public TouchLayer(Map map) { super(map); }
@@ -213,13 +734,25 @@ public class MainActivity extends AppCompatActivity {
             if (g == org.oscim.event.Gesture.TAP) {
                 GeoPoint p = vtmMap.viewport().fromScreenPoint(e.getX(), e.getY());
                 if (mapSelectionMode == MapSelectionMode.SETTING_START) {
+                    boolean returnToPlanner = plannerSelectionPending;
                     runOnUiThread(() -> {
                         confirmStartPoint(p);
                         getNearestLandmark(p);
+                        if (returnToPlanner) {
+                            plannerSelectionPending = false;
+                            showFeatureScreen("route_planner");
+                        }
                     });
                     return true;
                 } else if (mapSelectionMode == MapSelectionMode.SETTING_END) {
-                    runOnUiThread(() -> confirmEndPoint(p));
+                    boolean returnToPlanner = plannerSelectionPending;
+                    runOnUiThread(() -> {
+                        confirmEndPoint(p);
+                        if (returnToPlanner) {
+                            plannerSelectionPending = false;
+                            showFeatureScreen("route_planner");
+                        }
+                    });
                     return true;
                 }
             }
@@ -295,9 +828,18 @@ public class MainActivity extends AppCompatActivity {
                 }),
                 () -> {
                     isInitialized = true;
+                    Log.d(TAG, "GraphHopper engine ready; isReady=" + routingManager.isReady());
+                    refreshDashboardState();
+                    refreshRoutePlannerScreen();
                     runOnUiThread(() -> {
                         binding.locatingOverlay.setVisibility(View.GONE);
                         Toast.makeText(this, "Navigation Ready", Toast.LENGTH_SHORT).show();
+                        if (startPoint != null && endPoint != null) {
+                            Log.d(TAG, "Both points set after engine ready; starting route calc: start=("
+                                    + startPoint.getLatitude() + "," + startPoint.getLongitude() + ") end=("
+                                    + endPoint.getLatitude() + "," + endPoint.getLongitude() + ")");
+                            calcThreePaths();
+                        }
                     });
                 },
                 () -> runOnUiThread(() -> {
@@ -478,6 +1020,7 @@ public class MainActivity extends AppCompatActivity {
         if (endPoint != null) {
             calcThreePaths();
         }
+        refreshRoutePlannerScreen();
         checkNavigationReady();
     }
 
@@ -514,24 +1057,38 @@ public class MainActivity extends AppCompatActivity {
         if (startPoint != null) {
             calcThreePaths();
         }
+        refreshRoutePlannerScreen();
     }
     private void focusRouteCard(View activeCard) {
         binding.cardRouteSaffron.setAlpha(activeCard == binding.cardRouteSaffron ? 1f : 0.4f);
         binding.cardRouteBlue.setAlpha(activeCard == binding.cardRouteBlue ? 1f : 0.4f);
         binding.cardRouteGrey.setAlpha(activeCard == binding.cardRouteGrey ? 1f : 0.4f);
 
-        if (activeCard == binding.cardRouteSaffron) routePointList = saffronPoints;
-        else if (activeCard == binding.cardRouteBlue) routePointList = bluePoints;
-        else if (activeCard == binding.cardRouteGrey) routePointList = greyPoints;
+        if (activeCard == binding.cardRouteSaffron) {
+            routePointList = saffronPoints;
+            selectedRouteIndex = 0;
+        } else if (activeCard == binding.cardRouteBlue) {
+            routePointList = bluePoints;
+            selectedRouteIndex = 1;
+        } else if (activeCard == binding.cardRouteGrey) {
+            routePointList = greyPoints;
+            selectedRouteIndex = 2;
+        }
 
         renderStaticRoutes(activeCard);
         if (routePointList != null && routePointList.size() > 1) {
             binding.btnStartNavigationTrigger.setVisibility(View.VISIBLE);
         }
+        refreshRoutePlannerScreen();
+        refreshLiveNavigationScreen();
     }
-
     private void calcThreePaths() {
+        Log.d(TAG, "calcThreePaths: routingManager=" + (routingManager != null ? routingManager.isReady() : null)
+                + " startPoint=" + startPoint + " endPoint=" + endPoint);
         if (routingManager == null || !routingManager.isReady() || startPoint == null || endPoint == null) return;
+
+        Log.d(TAG, "calcThreePaths: requesting routes start=(" + startPoint.getLatitude() + "," + startPoint.getLongitude()
+                + ") end=(" + endPoint.getLatitude() + "," + endPoint.getLongitude() + ")");
 
         new Thread(() -> {
             GHResponse resMain = routingManager.calculateAuspiciousRoute(
@@ -542,8 +1099,17 @@ public class MainActivity extends AppCompatActivity {
                     startPoint.getLatitude(), startPoint.getLongitude(),
                     endPoint.getLatitude(), endPoint.getLongitude());
 
+            if (resMain != null && resMain.hasErrors()) {
+                Log.e(TAG, "GraphHopper main route errors: " + resMain.getErrors());
+            }
+            if (resAlt != null && resAlt.hasErrors()) {
+                Log.e(TAG, "GraphHopper alternative route errors: " + resAlt.getErrors());
+            }
+
             runOnUiThread(() -> {
+                boolean anyRoute = false;
                 if (resMain != null && !resMain.hasErrors()) {
+                    anyRoute = true;
                     saffronPoints = resMain.getBest().getPoints();
                     double dist = resMain.getBest().getDistance() / 1000.0;
                     long time = resMain.getBest().getTime() / 60000;
@@ -553,33 +1119,53 @@ public class MainActivity extends AppCompatActivity {
                     bluePoints = shortestPath.getPoints();
                     dist = siddhantaPath.getDistance() / 1000.0;
                     time = siddhantaPath.getTime() / 60000;
+                    Log.d(TAG, "Main route success: dist=" + dist + " km time=" + time + " min points=" + saffronPoints.size());
                     binding.tvSaffronEta.setText(time + " min • " + String.format(Locale.US, "%.1f", dist) + " km");
                 }
-                
+
                 if (resAlt != null && !resAlt.hasErrors() && resAlt.getAll().size() >= 1) {
+                    anyRoute = true;
                     ResponsePath path2 = resAlt.getAll().size() > 1 ? resAlt.getAll().get(1) : resAlt.getBest();
                     ResponsePath path3 = resAlt.getAll().size() > 2 ? resAlt.getAll().get(2) : path2;
-                    
+
                     bluePoints = path2.getPoints();
                     double distB = path2.getDistance() / 1000.0;
                     long timeB = path2.getTime() / 60000;
+                    Log.d(TAG, "Alt route path2 success: dist=" + distB + " km time=" + timeB + " min points="
+                            + path2.getPoints().size());
                     binding.tvBlueEta.setText(timeB + " min • " + String.format(Locale.US, "%.1f", distB) + " km");
-                    
+
                     greyPoints = path3.getPoints();
                     double distG = path3.getDistance() / 1000.0;
                     long timeG = path3.getTime() / 60000;
+                    Log.d(TAG, "Alt route path3 success: dist=" + distG + " km time=" + timeG + " min points="
+                            + path3.getPoints().size());
                     binding.tvGreyEta.setText(timeG + " min • " + String.format(Locale.US, "%.1f", distG) + " km");
-                } else {
+                } else if (anyRoute) {
                     bluePoints = saffronPoints;
                     greyPoints = saffronPoints;
                     binding.tvBlueEta.setText(binding.tvSaffronEta.getText());
                     binding.tvGreyEta.setText(binding.tvSaffronEta.getText());
                 }
 
-                binding.routeCardsContainer.setVisibility(View.VISIBLE);
-                binding.btnStartNavigationTrigger.setVisibility(View.GONE);
-                animateNavigationEntrance();
+                if (anyRoute) {
+                    if (saffronPoints != null && saffronPoints.size() > 1) {
+                        routePointList = saffronPoints;
+                        selectedRouteIndex = 0;
+                        renderStaticRoutes(binding.cardRouteSaffron);
+                    }
+                    binding.routeCardsContainer.setVisibility(View.VISIBLE);
+                    binding.btnStartNavigationTrigger.setVisibility(View.GONE);
+                    animateNavigationEntrance();
+                    refreshRoutePlannerScreen();
+                    refreshLiveNavigationScreen();
+                } else {
+                    binding.routeCardsContainer.setVisibility(View.GONE);
+                    Toast.makeText(this, "No route found between selected points", Toast.LENGTH_LONG).show();
+                    Log.d(TAG, "No valid route; routeCardsContainer hidden");
+                }
             });
+
         }).start();
     }
 
@@ -690,11 +1276,6 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void animateNavigationEntrance() {
-        // Smoothly expand bottom sheet
-        navigationSheetBehavior.setState(BottomSheetBehavior.STATE_EXPANDED);
-
-        // Transition UI (Sidebar removed, so no sidebar animation needed)
-
         // Focus map on route
         if (startPoint != null && endPoint != null) {
             double centerLat = (startPoint.getLatitude() + endPoint.getLatitude()) / 2.0;
@@ -726,6 +1307,7 @@ public class MainActivity extends AppCompatActivity {
         @Override
         public void run() {
             updateGhati();
+            refreshCompassAndCalibrationScreens();
             if (isNavigating && routePointList != null && pdrRouteIndex < routePointList.size()) {
                 double lon = routePointList.getLon(pdrRouteIndex);
                 updateDesantara(lon);
@@ -806,9 +1388,17 @@ public class MainActivity extends AppCompatActivity {
 
         binding.btnLockSun.setOnClickListener(v -> startSunLock());
         binding.btnRecordHeading.setOnClickListener(v -> recordHeadingTest());
+        binding.btnRecordDistance.setOnClickListener(v -> recordDistanceTrial());
+        binding.btnRecordSetup.setOnClickListener(v -> recordSetupDetails());
         binding.cbFixedOffset.setOnCheckedChangeListener((button, checked) -> {
-            useFixedOffset = checked;
-            binding.tvCalibResult.setText("Offset mode: " + (checked ? "fixed 1.85°" : "calibrated"));
+            if (synchronizingHeadingControl) return;
+            if (checked) {
+                setHeadingMode(HeadingMode.FIXED_185);
+            } else if (headingMode == HeadingMode.FIXED_185) {
+                setHeadingMode(calibrator.isValid(System.currentTimeMillis())
+                        ? HeadingMode.SUN_CALIBRATED : HeadingMode.RAW);
+            }
+            binding.tvCalibResult.setText("Offset mode: " + getHeadingModeLabel());
         });
     }
 
@@ -914,15 +1504,24 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void startNavigation() {
+    void startNavigation() {
         if (startPoint == null || endPoint == null) {
             Toast.makeText(this, "Set start and end points first", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (routePointList == null || routePointList.size() < 2) {
+            Toast.makeText(this, R.string.route_calculate_before_start, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                && ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACTIVITY_RECOGNITION)
+                != PackageManager.PERMISSION_GRANTED) {
+            activityRecognitionPermissionRequest.launch(android.Manifest.permission.ACTIVITY_RECOGNITION);
+            return;
+        }
         isNavigating = true;
+        isNavigationPaused = false;
         pdrRouteIndex = 0;
-        navigationSheetBehavior.setState(BottomSheetBehavior.STATE_HIDDEN);
-        // navActiveCard removed
         
         if (markersLayer != null) {
             if (navPointer != null) markersLayer.removeItem(navPointer);
@@ -937,6 +1536,9 @@ public class MainActivity extends AppCompatActivity {
         if (stepDetectorSensor != null) {
             sensorManager.registerListener(sensorListener, stepDetectorSensor, SensorManager.SENSOR_DELAY_FASTEST);
         }
+        showFeatureScreen("navigation");
+        refreshLiveNavigationScreen();
+        refreshCompassAndCalibrationScreens();
     }
 
     private final SensorEventListener sensorListener = new SensorEventListener() {
@@ -951,15 +1553,34 @@ public class MainActivity extends AppCompatActivity {
                 float rawAzimuth = (float) Math.toDegrees(orientation[0]);
                 rawAzimuth = (rawAzimuth + 360) % 360;
                 lastRawAzimuth = rawAzimuth;
+                hasHeadingReading = true;
+
+                // Rear-camera azimuth for sun-lock samples ONLY (upright phone).
+                // Walking heading and CSV raw_az keep the default flat-phone azimuth.
                 if (calibrating && System.currentTimeMillis() < calibrateEndTime) {
-                    calibrator.addSample(rawAzimuth);
+                    // Direct computation from rotationMatrix R (row-major, device->world,
+                    // world = East, North, Up): heading of -Z (back camera), elevation above horizon.
+                    float cameraAzimuth = (float) ((Math.toDegrees(Math.atan2(-rotationMatrix[2], -rotationMatrix[5])) + 360) % 360);
+                    float cameraElevation = (float) Math.toDegrees(Math.asin(-rotationMatrix[8]));
+                    calibrator.addSample(cameraAzimuth);
+                    sumCameraElev += cameraElevation;
+                    cameraSampleCount++;
+                    calibrationSampleCount = cameraSampleCount;
+
+                    // Live sun position while aiming
+                    long now = System.currentTimeMillis();
+                    double calLat = startPoint != null ? startPoint.getLatitude() : CHARMINAR.getLatitude();
+                    double calLon = startPoint != null ? startPoint.getLongitude() : CHARMINAR.getLongitude();
+                    SuryaSiddhantaSolar.Result sun = SuryaSiddhantaSolar.compute(now, calLat, calLon);
+                    runOnUiThread(() -> binding.tvCalibResult.setText("Aiming at Sun: cam az/elev="
+                            + String.format(Locale.US, "%.1f°/%.1f°", cameraAzimuth, cameraElevation)
+                            + " | sun az/alt=" + String.format(Locale.US, "%.1f°/%.1f°", sun.azimuthDeg, sun.altitudeDeg)));
+                    Log.d("IKS_NAV", "sunLock cameraAz=" + String.format(Locale.US, "%.2f", cameraAzimuth)
+                            + " cameraElev=" + String.format(Locale.US, "%.2f", cameraElevation)
+                            + " sunAz=" + String.format(Locale.US, "%.2f", sun.azimuthDeg)
+                            + " sunAlt=" + String.format(Locale.US, "%.2f", sun.altitudeDeg));
                 }
-                if (useFixedOffset) {
-                    currentBearing = rawAzimuth + 1.85f;
-                    if (currentBearing < 0) currentBearing += 360;
-                } else {
-                    currentBearing = (float) calibrator.apply(rawAzimuth);
-                }
+                currentBearing = applySelectedHeading(rawAzimuth, System.currentTimeMillis());
                 
                 if (isNavigating && navPointer != null) {
                     navPointer.setRotation(currentBearing);
@@ -970,6 +1591,8 @@ public class MainActivity extends AppCompatActivity {
                     binding.arOverlayView.updateRotation(currentBearing, (float)Math.toDegrees(orientation[1]), (float)Math.toDegrees(orientation[2]));
                     binding.arOverlayView.updatePosition(currentLat, currentLon);
                 }
+                refreshLiveNavigationScreen();
+                refreshCompassAndCalibrationScreens();
             } else if (event.sensor.getType() == Sensor.TYPE_STEP_DETECTOR) {
                 handleStep();
             }
@@ -978,8 +1601,14 @@ public class MainActivity extends AppCompatActivity {
     };
 
     private void handleStep() {
-        if (!isNavigating || routePointList == null || pdrRouteIndex >= routePointList.size() - 1) return;
+        if (isNavigationPaused) return;
         stepCount++;
+        recordStepTest();
+        runOnUiThread(() -> binding.tvHoloSteps.setText("STEPS: " + stepCount));
+        refreshLiveNavigationScreen();
+        refreshFeatureScreen();
+
+        if (!isNavigating || routePointList == null || pdrRouteIndex >= routePointList.size() - 1) return;
         pdrRouteIndex++;
         
         GeoPoint nextPos = new GeoPoint(routePointList.getLat(pdrRouteIndex), routePointList.getLon(pdrRouteIndex));
@@ -990,7 +1619,187 @@ public class MainActivity extends AppCompatActivity {
             }
             vtmMap.animator().animateTo(nextPos);
             binding.tvHoloSteps.setText("STEPS: " + stepCount);
+            refreshLiveNavigationScreen();
         });
+    }
+
+    boolean isNavigationActive() {
+        return isNavigating;
+    }
+
+    boolean isNavigationPaused() {
+        return isNavigationPaused;
+    }
+
+    int getStepCount() {
+        return stepCount;
+    }
+
+    boolean isStepMonitoring() {
+        return stepMonitoring;
+    }
+
+    boolean hasStepDetector() {
+        return stepDetectorSensor != null;
+    }
+
+    void toggleStepMonitoring() {
+        if (stepMonitoring) {
+            stopStepMonitoring();
+            return;
+        }
+        if (stepDetectorSensor == null) {
+            Toast.makeText(this, "This device has no step-detector sensor.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                && ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACTIVITY_RECOGNITION)
+                != PackageManager.PERMISSION_GRANTED) {
+            stepCounterPermissionRequest.launch(android.Manifest.permission.ACTIVITY_RECOGNITION);
+            return;
+        }
+        startStepMonitoring();
+    }
+
+    private void startStepMonitoring() {
+        if (stepDetectorSensor == null || stepMonitoring) return;
+        sensorManager.registerListener(sensorListener, stepDetectorSensor, SensorManager.SENSOR_DELAY_UI);
+        stepMonitoring = true;
+        refreshFeatureScreen();
+    }
+
+    private void stopStepMonitoring() {
+        if (!stepMonitoring) return;
+        sensorManager.unregisterListener(sensorListener, stepDetectorSensor);
+        stepMonitoring = false;
+        refreshFeatureScreen();
+    }
+
+    void stopStepMonitoringFromScreen() {
+        stopStepMonitoring();
+    }
+
+    String getStepCounterSummary() {
+        String sensor = hasStepDetector() ? "Hardware step detector available" : "No hardware step detector";
+        String monitoring = stepMonitoring ? "Counting is active" : "Counting is stopped";
+        return sensor + "\nSteps recorded this app session: " + stepCount
+                + "\n" + monitoring + "\nDistance requires a measured stride in a distance trial.";
+    }
+
+    void recordDistanceTrialFromScreen() {
+        recordDistanceTrial();
+    }
+
+    void recordHeadingTestFromScreen() {
+        recordHeadingTest();
+    }
+
+    void recordSetupDetailsFromScreen() {
+        recordSetupDetails();
+    }
+
+    void setMetricUnits(boolean metric) {
+        isMetric = metric;
+        getSharedPreferences("siddhantanav_preferences", MODE_PRIVATE).edit()
+                .putBoolean("metric_units", metric).apply();
+        refreshFeatureScreen();
+        refreshLiveNavigationScreen();
+    }
+
+    boolean isMetricUnits() {
+        return isMetric;
+    }
+
+    String getSiddhantaToolsSummary() {
+        SiddhantaCalculator.SiddhantaSnapshot snapshot = siddhantaCalculator.calculateNow();
+        double ghati = SiddhantaCalculator.calculateGhati(Calendar.getInstance(),
+                SiddhantaCalculator.HYDERABAD_LONGITUDE);
+        SuryaSiddhantaSolar.Result sun = getCurrentSolarPosition();
+        return String.format(Locale.getDefault(),
+                "Nakshatra · %s\nLagna · %s\nAuspicious direction · %s\n"
+                        + "Desantara · %.4f yojana\nGhati · %.2f\n"
+                        + "Surya Siddhanta solar azimuth · %.1f°\nSolar altitude · %.1f°\n\n"
+                        + "These values use the app's existing simplified calculations; "
+                        + "they are not presented as precision ephemeris results.",
+                snapshot.nakshatra, snapshot.lagna, snapshot.auspiciousDirection,
+                snapshot.desantara, ghati, sun.azimuthDeg, sun.altitudeDeg);
+    }
+
+    String getCsvStatusSummary() {
+        return getCsvFileStatus("heading_test.csv") + "\n"
+                + getCsvFileStatus("distance_test.csv") + "\n"
+                + getCsvFileStatus("setup_test.csv")
+                + "\n\nFiles remain in app-specific storage; exporting makes a copy.";
+    }
+
+    private String getCsvFileStatus(String fileName) {
+        File file = getCsvFile(fileName);
+        if (file == null || !file.isFile()) return fileName + " · no records";
+        int lines = 0;
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(file))) {
+            while (reader.readLine() != null) lines++;
+        } catch (IOException e) {
+            Log.e(TAG, "Unable to read CSV status for " + fileName, e);
+            return fileName + " · unable to read";
+        }
+        int rows = Math.max(0, lines - 1);
+        return String.format(Locale.getDefault(), "%s · %d record(s) · %s",
+                fileName, rows, android.text.format.Formatter.formatShortFileSize(this, file.length()));
+    }
+
+    File getCsvFile(String fileName) {
+        File directory = getExternalFilesDir(null);
+        return directory == null ? null : new File(directory, fileName);
+    }
+
+    String getDeviceAndVersionSummary() {
+        return Build.MODEL + "\nAndroid " + Build.VERSION.RELEASE
+                + "\nOffline map · " + (isOfflineMapAvailable() ? "available" : "not found")
+                + "\nGraphHopper · " + (isRoutingEngineReady() ? "ready" : "not ready");
+    }
+
+    String getLiveHeadingLabel() {
+        return hasHeadingReading
+                ? getString(R.string.live_heading_value, currentBearing)
+                : getString(R.string.live_heading_unavailable);
+    }
+
+    String getRemainingDistanceLabel() {
+        if (!isNavigating || routePointList == null || routePointList.size() < 2) {
+            return getString(R.string.live_route_not_ready);
+        }
+        double remainingKm = 0;
+        for (int i = pdrRouteIndex; i < routePointList.size() - 1; i++) {
+            remainingKm += calculateDistance(routePointList.getLat(i), routePointList.getLon(i),
+                    routePointList.getLat(i + 1), routePointList.getLon(i + 1));
+        }
+        if (isMetric) {
+            return remainingKm < 1
+                    ? getString(R.string.live_remaining_m, remainingKm * 1000)
+                    : getString(R.string.live_remaining_km, remainingKm);
+        }
+        double remainingMiles = remainingKm * 0.621371;
+        return remainingMiles < 0.1
+                ? getString(R.string.live_remaining_ft, remainingMiles * 5280)
+                : getString(R.string.live_remaining_mi, remainingMiles);
+    }
+
+    void toggleNavigationPaused() {
+        if (!isNavigating) return;
+        isNavigationPaused = !isNavigationPaused;
+        refreshLiveNavigationScreen();
+    }
+
+    void recenterNavigationMap() {
+        if (vtmMap == null || navPointer == null || navPointer.geoPoint == null) return;
+        vtmMap.animator().animateTo(navPointer.geoPoint);
+    }
+
+    void endNavigation() {
+        if (sensorManager != null) sensorManager.unregisterListener(sensorListener);
+        isNavigating = false;
+        isNavigationPaused = false;
+        showFeatureScreen("route_planner");
     }
 
     private void setupBottomSheet() {
@@ -1065,11 +1874,17 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, "Already calibrating — hold steady on the Sun", Toast.LENGTH_SHORT).show();
             return;
         }
+        startCompassMonitoring();
         if (startPoint == null) setStartPoint(CHARMINAR);
         calibrating = true;
         calibrator.begin();
+        sumCameraElev = 0;
+        cameraSampleCount = 0;
+        calibrationSampleCount = 0;
+        calibrationOutcome = null;
         calibrateEndTime = System.currentTimeMillis() + 2000;
         binding.tvCalibResult.setText("Calibration: aim at Sun (2s)...");
+        refreshCompassAndCalibrationScreens();
         Toast.makeText(this, "Lock on Sun — point phone at the Sun for 2 seconds", Toast.LENGTH_LONG).show();
 
         animationHandler.postDelayed(() -> {
@@ -1078,18 +1893,35 @@ public class MainActivity extends AppCompatActivity {
             double lon = startPoint != null ? startPoint.getLongitude() : CHARMINAR.getLongitude();
             SolarHeadingCalibrator.Outcome o = calibrator.finish(now, lat, lon);
             calibrating = false;
+            double meanCameraElev = cameraSampleCount > 0 ? sumCameraElev / cameraSampleCount : 0;
+            calibrationSampleCount = cameraSampleCount;
+            // Elevation sanity check: camera must be pointed at the Sun's altitude
+            if (o != null && o.ok && Math.abs(meanCameraElev - o.sunAltitudeDeg) > 6.0) {
+                o = new SolarHeadingCalibrator.Outcome(false,
+                        "Not aimed at the Sun (elevation mismatch)", 0,
+                        o.sunAzimuthDeg, o.sunAltitudeDeg, o.sampleSpreadDeg);
+            }
             if (o != null) {
+                calibrationOutcome = o;
+                if (o.ok) {
+                    calibrationCompletedAtMs = now;
+                    setHeadingMode(HeadingMode.SUN_CALIBRATED);
+                }
                 binding.tvCalibResult.setText("Calibration: " + o.reason + " | offset="
                         + String.format(Locale.US, "%.2f°", o.offsetDeg)
                         + " | sunAz=" + String.format(Locale.US, "%.1f°", o.sunAzimuthDeg)
                         + " | alt=" + String.format(Locale.US, "%.1f°", o.sunAltitudeDeg));
                 Toast.makeText(this, o.reason + " offset=" + String.format(Locale.US, "%.2f°", o.offsetDeg), Toast.LENGTH_LONG).show();
-                Log.d(TAG, "SunLock ok=" + o.ok + " reason=" + o.reason + " offset=" + o.offsetDeg
-                        + " sunAz=" + o.sunAzimuthDeg + " alt=" + o.sunAltitudeDeg + " spread=" + o.sampleSpreadDeg);
+                Log.d("IKS_NAV", "sunLock finish ok=" + o.ok + " reason=" + o.reason + " offset=" + o.offsetDeg
+                        + " meanCameraElev=" + String.format(Locale.US, "%.2f", meanCameraElev)
+                        + " sunAz=" + o.sunAzimuthDeg + " sunAlt=" + o.sunAltitudeDeg + " spread=" + o.sampleSpreadDeg);
             } else {
                 binding.tvCalibResult.setText("Calibration: cancelled");
                 Toast.makeText(this, "Calibration cancelled", Toast.LENGTH_SHORT).show();
             }
+            sumCameraElev = 0;
+            cameraSampleCount = 0;
+            refreshCompassAndCalibrationScreens();
         }, 2000);
     }
 
@@ -1100,18 +1932,9 @@ public class MainActivity extends AppCompatActivity {
         double lon = startPoint != null ? startPoint.getLongitude() : CHARMINAR.getLongitude();
 
         SuryaSiddhantaSolar.Result sun = SuryaSiddhantaSolar.compute(now, lat, lon);
-        String method;
-        double offsetDeg;
-        if (useFixedOffset) {
-            method = "fixed185";
-            offsetDeg = 1.85;
-        } else if (calibrator.isValid(now)) {
-            method = "calibrated";
-            offsetDeg = calibrator.getOffsetDeg();
-        } else {
-            method = "raw";
-            offsetDeg = 0.0;
-        }
+        String method = getEffectiveHeadingMethod(now);
+        double offsetDeg = "fixed185".equals(method) ? 1.85
+                : "calibrated".equals(method) ? calibrator.getOffsetDeg() : 0.0;
         double correctedAz = (lastRawAzimuth + offsetDeg + 360) % 360;
 
         String line = String.format(Locale.US, "%d,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.6f,%.6f",
@@ -1123,16 +1946,113 @@ public class MainActivity extends AppCompatActivity {
         Toast.makeText(this, "Recorded: " + method + " az=" + String.format(Locale.US, "%.1f", correctedAz), Toast.LENGTH_SHORT).show();
     }
 
+    private void recordStepTest() {
+        long now = System.currentTimeMillis();
+        double lat = startPoint != null ? startPoint.getLatitude() : CHARMINAR.getLatitude();
+        double lon = startPoint != null ? startPoint.getLongitude() : CHARMINAR.getLongitude();
+
+        SuryaSiddhantaSolar.Result sun = SuryaSiddhantaSolar.compute(now, lat, lon);
+        String method = getEffectiveHeadingMethod(now);
+        double offsetDeg = "fixed185".equals(method) ? 1.85
+                : "calibrated".equals(method) ? calibrator.getOffsetDeg() : 0.0;
+        double correctedAz = (lastRawAzimuth + offsetDeg + 360) % 360;
+
+        String line = String.format(Locale.US, "%d,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.6f,%.6f",
+                now, method, lastRawAzimuth, correctedAz, sun.azimuthDeg, sun.altitudeDeg,
+                offsetDeg, lat, lon);
+
+        appendCsv(line);
+        Log.d("STEP_TEST", line);
+    }
+
+    private void recordDistanceTrial() {
+        android.widget.LinearLayout form = new android.widget.LinearLayout(this);
+        form.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        form.setPadding(pad, pad / 2, pad, 0);
+
+        EditText routeLength = new EditText(this);
+        routeLength.setHint("True route length (m)");
+        routeLength.setText("100");
+        EditText trueDistance = new EditText(this);
+        trueDistance.setHint("Measured true distance (m)");
+        trueDistance.setText("100");
+        EditText endError = new EditText(this);
+        endError.setHint("End-point error (m)");
+        EditText stride = new EditText(this);
+        stride.setHint("Stride length (m)");
+
+        form.addView(routeLength);
+        form.addView(trueDistance);
+        form.addView(endError);
+        form.addView(stride);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Distance trial")
+                .setView(form)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Record", (dialog, which) -> {
+                    try {
+                        double route = Double.parseDouble(routeLength.getText().toString());
+                        double measured = Double.parseDouble(trueDistance.getText().toString());
+                        double error = Double.parseDouble(endError.getText().toString());
+                        double strideLength = Double.parseDouble(stride.getText().toString());
+                        String line = String.format(Locale.US,
+                                "%d,%.3f,%.3f,%d,%.3f,%.3f",
+                                System.currentTimeMillis(), route, measured, stepCount,
+                                error, strideLength);
+                        appendNamedCsv("distance_test.csv",
+                                "timestamp,route_length_m,true_distance_m,steps,end_point_error_m,stride_m\n",
+                                line);
+                        Log.d("DISTANCE_TEST", line);
+                        Toast.makeText(this, "Distance trial recorded", Toast.LENGTH_SHORT).show();
+                    } catch (NumberFormatException e) {
+                        Toast.makeText(this, "Enter valid numeric values", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .show();
+    }
+
+    private void recordSetupDetails() {
+        String line = String.format(Locale.US,
+                "%d,%s,%s,%s,%s,%s,%s",
+                System.currentTimeMillis(),
+                escapeCsv(Build.MODEL),
+                escapeCsv(Build.VERSION.RELEASE),
+                "placement_not_recorded",
+                "stride_not_recorded",
+                "Hyderabad",
+                "weather_not_recorded");
+        appendNamedCsv("setup_test.csv",
+                "timestamp,phone_model,android_version,placement,stride_m,site,weather\n",
+                line);
+        refreshFeatureScreen();
+        Log.d("SETUP_TEST", line);
+        Toast.makeText(this, "Device setup recorded; fill placement/stride/weather on device", Toast.LENGTH_LONG).show();
+    }
+
+    private String escapeCsv(String value) {
+        if (value == null) return "";
+        return "\"" + value.replace("\"", "\"\"") + "\"";
+    }
+
     private void appendCsv(String line) {
+        appendNamedCsv("heading_test.csv",
+                "timestamp,method,raw_az,corrected_az,sun_az,sun_alt,offset,lat,lon\n",
+                line);
+    }
+
+    private void appendNamedCsv(String fileName, String header, String line) {
         File dir = getExternalFilesDir(null);
         if (dir == null) return;
-        File csv = new File(dir, "heading_test.csv");
+        File csv = new File(dir, fileName);
         boolean headerNeeded = !csv.exists() || csv.length() == 0;
         try (FileWriter w = new FileWriter(csv, true)) {
             if (headerNeeded) {
-                w.write("timestamp,method,raw_az,corrected_az,sun_az,sun_alt,offset,lat,lon\n");
+                w.write(header);
             }
             w.write(line + "\n");
+            refreshFeatureScreen();
         } catch (IOException e) {
             Log.e(TAG, "CSV write failed", e);
         }
@@ -1272,7 +2192,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @SuppressLint("MissingPermission")
-    private void onMyLocationClick() {
+    void onMyLocationClick() {
         if (!hasLocationPermission()) {
             locationPermissionRequest.launch(new String[]{
                 android.Manifest.permission.ACCESS_FINE_LOCATION,
@@ -1326,7 +2246,7 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    private boolean hasLocationPermission() {
+    boolean hasLocationPermission() {
         return ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                 || ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
@@ -1336,7 +2256,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void updateTelemetry(double distKm, long mins) {
-        String distStr = String.format(Locale.US, "%.1f km", distKm);
+        String distStr = isMetric
+                ? String.format(Locale.US, "%.1f km", distKm)
+                : String.format(Locale.US, "%.1f mi", distKm * 0.621371);
         binding.tvSheetDistance.setText(distStr);
         binding.tvSheetEta.setText(mins + " min");
         if (endPoint != null) {
